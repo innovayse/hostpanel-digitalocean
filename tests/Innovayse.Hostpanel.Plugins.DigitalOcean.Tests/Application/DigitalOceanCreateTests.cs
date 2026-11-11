@@ -52,7 +52,11 @@ public sealed class DigitalOceanCreateTests
         var order = Harness.Cloud.Requests.Single(
             request => request.Method == HttpMethod.Post && request.Path == "/v2/droplets");
         using var body = JsonDocument.Parse(order.Body);
-        var tags = body.RootElement.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()).ToArray();
+        var tags = body.RootElement
+            .GetProperty("tags")
+            .EnumerateArray()
+            .Select(tag => tag.GetString() ?? string.Empty)
+            .ToArray();
         Assert.True(body.RootElement.GetProperty("ipv6").GetBoolean());
         Assert.Equal(["hostpanel-service-42"], tags);
     }

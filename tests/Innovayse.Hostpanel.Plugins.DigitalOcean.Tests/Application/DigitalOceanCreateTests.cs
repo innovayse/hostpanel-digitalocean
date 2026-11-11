@@ -1,0 +1,329 @@
+using System.Globalization;
+using System.Net;
+using System.Text.Json;
+using Hostpanel.Sdk.Plugins.Enums;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Support;
+
+namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Application;
+
+/// <summary>
+/// Creating a droplet: what is sent, what is answered, how a repeat is recognised and what is refused.
+/// </summary>
+public sealed class DigitalOceanCreateTests
+{
+    /// <summary>
+    /// Gets the harness the test runs on.
+    /// </summary>
+    private ProviderHarness Harness { get; } = new();
+
+    /// <summary>
+    /// A create sends the name, the region, the size, the image and the service tag, waits for the action, reads the
+    /// droplet again for its addresses and answers the reference.
+    /// </summary>
+    [Fact]
+    public async Task Create_NewDroplet_IsCreatedAndAnswersTheReferenceAndAddresses()
+    {
+        var result = await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        var droplet = Assert.Single(Harness.Cloud.Droplets.Values);
+        Assert.Equal(droplet.Id.ToString(CultureInfo.InvariantCulture), result.Value?.ProvisioningRef);
+        Assert.StartsWith("192.0.2.", result.Value?.IpAddress, StringComparison.Ordinal);
+        Assert.Equal($"2001:db8::{droplet.Id:x}", result.Value?.Ipv6Address);
+        Assert.Null(result.Value?.GeneratedPassword);
+        Assert.Equal("web-0142", droplet.Name);
+        Assert.Equal("s-1vcpu-2gb", droplet.SizeSlug);
+        Assert.Equal("ubuntu-24-04-x64", droplet.Image);
+        Assert.Equal("fra1", droplet.Region);
+        Assert.Contains("hostpanel-service-42", droplet.Tags);
+        Assert.Equal(1, Harness.Clock.Pauses);
+    }
+
+    /// <summary>
+    /// The create body asks for an IPv6 address and carries the service tag.
+    /// </summary>
+    [Fact]
+    public async Task Create_Body_CarriesTheTagAndAsksForIpv6()
+    {
+        await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        var order = Harness.Cloud.Requests.Single(
+            request => request.Method == HttpMethod.Post && request.Path == "/v2/droplets");
+        using var body = JsonDocument.Parse(order.Body);
+        var tags = body.RootElement.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()).ToArray();
+        Assert.True(body.RootElement.GetProperty("ipv6").GetBoolean());
+        Assert.Equal(["hostpanel-service-42"], tags);
+    }
+
+    /// <summary>
+    /// The root password the host chose reaches the droplet through its first boot configuration, as one quoted entry,
+    /// and appears nowhere in an address.
+    /// </summary>
+    [Fact]
+    public async Task Create_Password_GoesToTheFirstBootConfigurationOnly()
+    {
+        await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        var droplet = Assert.Single(Harness.Cloud.Droplets.Values);
+        Assert.Contains("\"root:" + ProviderHarness.SamplePassword + "\"", droplet.UserData, StringComparison.Ordinal);
+        Assert.All(
+            Harness.Cloud.Requests,
+            request => Assert.DoesNotContain(
+                ProviderHarness.SamplePassword,
+                request.Path + request.RawQuery,
+                StringComparison.Ordinal));
+        Assert.All(
+            Harness.Cloud.Requests.Where(request => !request.Path.EndsWith("/droplets", StringComparison.Ordinal)),
+            request => Assert.DoesNotContain(ProviderHarness.SamplePassword, request.Body, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A droplet the same service tagged that holds the name is the earlier attempt: no second droplet is created.
+    /// </summary>
+    [Fact]
+    public async Task Create_EarlierAttemptOfTheSameService_IsAlreadyApplied()
+    {
+        var earlier = Harness.Cloud.AddDroplet("web-0142", serviceId: 42);
+
+        var result = await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.AlreadyApplied, result.Outcome);
+        Assert.Equal(earlier.Id.ToString(CultureInfo.InvariantCulture), result.Value?.ProvisioningRef);
+        Assert.Null(result.Value?.GeneratedPassword);
+        Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Post, "droplets"));
+    }
+
+    /// <summary>
+    /// DigitalOcean keeps no name unique, so a droplet with the same name that another service tagged, or that
+    /// carries no tag, is not the earlier attempt and does not stop the create.
+    /// </summary>
+    /// <param name="serviceId">The service tag of the other droplet, or <see langword="null"/> for none.</param>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(43)]
+    public async Task Create_SameNameWithoutTheServiceTag_CreatesAnotherDroplet(int? serviceId)
+    {
+        Harness.Cloud.AddDroplet("web-0142", serviceId: serviceId);
+
+        var result = await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Equal(2, Harness.Cloud.Droplets.Count);
+        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Post, "droplets"));
+    }
+
+    /// <summary>
+    /// A droplet the same service tagged under another name is another droplet of that service, not this create.
+    /// </summary>
+    [Fact]
+    public async Task Create_SameServiceOtherName_CreatesAnotherDroplet()
+    {
+        Harness.Cloud.AddDroplet("other-name", serviceId: 42);
+
+        var result = await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Equal(2, Harness.Cloud.Droplets.Count);
+    }
+
+    /// <summary>
+    /// A name that is not a valid host name is refused before any request is sent.
+    /// </summary>
+    [Fact]
+    public async Task Create_InvalidName_IsRefusedWithoutARequest()
+    {
+        var result = await Harness.Provider.CreateServerAsync(
+            ProviderHarness.Create(name: "Web_0142"),
+            CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.NameInvalid, result.Reason);
+        Assert.Empty(Harness.Cloud.Requests);
+    }
+
+    /// <summary>
+    /// A plan the platform does not offer, and one it no longer sells, are refused with PackageUnknown and nothing
+    /// is created.
+    /// </summary>
+    /// <param name="plan">The size slug.</param>
+    [Theory]
+    [InlineData("s-9vcpu-99gb")]
+    [InlineData("s-legacy-1gb")]
+    public async Task Create_UnknownPlan_IsRefusedWithPackageUnknown(string plan)
+    {
+        var result = await Harness.Provider.CreateServerAsync(
+            ProviderHarness.Create(plan: plan),
+            CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.PackageUnknown, result.Reason);
+        Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Post, "droplets"));
+    }
+
+    /// <summary>
+    /// A plan that is not a slug is refused before any request is sent.
+    /// </summary>
+    [Fact]
+    public async Task Create_PlanThatIsNotASlug_IsRefusedWithoutARequest()
+    {
+        var result = await Harness.Provider.CreateServerAsync(
+            ProviderHarness.Create(plan: "S 1/2"),
+            CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.PackageUnknown, result.Reason);
+        Assert.Empty(Harness.Cloud.Requests);
+    }
+
+    /// <summary>
+    /// An image the platform does not offer, and one it has retired, are refused with ImageUnknown and nothing
+    /// is created.
+    /// </summary>
+    /// <param name="image">The image slug.</param>
+    [Theory]
+    [InlineData("nope-1")]
+    [InlineData("ubuntu-18-04-x64")]
+    public async Task Create_UnknownImage_IsRefusedWithImageUnknown(string image)
+    {
+        var result = await Harness.Provider.CreateServerAsync(
+            ProviderHarness.Create(image: image),
+            CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.ImageUnknown, result.Reason);
+        Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Post, "droplets"));
+    }
+
+    /// <summary>
+    /// An image that is not a slug, which could change the path of the lookup, is refused before any request is sent.
+    /// </summary>
+    [Fact]
+    public async Task Create_ImageThatIsNotASlug_IsRefusedWithoutARequest()
+    {
+        var result = await Harness.Provider.CreateServerAsync(
+            ProviderHarness.Create(image: "ubuntu/../account"),
+            CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.ImageUnknown, result.Reason);
+        Assert.Empty(Harness.Cloud.Requests);
+    }
+
+    /// <summary>
+    /// A plugin whose region setting is missing, or is not a slug, refuses the create and sends nothing.
+    /// </summary>
+    /// <param name="region">The region setting, or <see langword="null"/> for none.</param>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("FRA 1")]
+    [InlineData("")]
+    public async Task Create_MissingOrBadRegionSetting_IsRefusedWithoutARequest(string? region)
+    {
+        var harness = new ProviderHarness(region);
+
+        var result = await harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.Other, result.Reason);
+        Assert.Empty(harness.Cloud.Requests);
+    }
+
+    /// <summary>
+    /// A root password that cannot be written into the first boot configuration is refused before any request is sent.
+    /// </summary>
+    [Fact]
+    public async Task Create_PasswordWithALineBreak_IsRefusedWithoutARequest()
+    {
+        var result = await Harness.Provider.CreateServerAsync(
+            ProviderHarness.Create(password: "two\nlines"),
+            CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.PasswordRejected, result.Reason);
+        Assert.Empty(Harness.Cloud.Requests);
+    }
+
+    /// <summary>
+    /// An SSH key is authorized for the root user through the first boot configuration, written as one quoted line.
+    /// </summary>
+    [Fact]
+    public async Task Create_WithSshKey_AuthorizesItInTheFirstBootConfiguration()
+    {
+        await Harness.Provider.CreateServerAsync(
+            ProviderHarness.Create(sshKey: "ssh-ed25519 AAAAC3Example user@example.test"),
+            CancellationToken.None);
+
+        var droplet = Assert.Single(Harness.Cloud.Droplets.Values);
+        Assert.Contains("\"ssh-ed25519 AAAAC3Example user@example.test\"", droplet.UserData, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A key that is not one line of an OpenSSH key is refused before any request is sent.
+    /// </summary>
+    [Fact]
+    public async Task Create_MalformedSshKey_IsRefusedWithoutARequest()
+    {
+        var result = await Harness.Provider.CreateServerAsync(
+            ProviderHarness.Create(sshKey: "ssh-ed25519 AAAA\nruncmd: [x]"),
+            CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.Other, result.Reason);
+        Assert.Empty(Harness.Cloud.Requests);
+    }
+
+    /// <summary>
+    /// A create the platform refuses as unprocessable is a final refusal, because the plugin checked every input first.
+    /// </summary>
+    [Fact]
+    public async Task Create_RefusedAsUnprocessable_IsRefusedWithOther()
+    {
+        Harness.Cloud.Override = request => request.Method == HttpMethod.Post && request.Path == "/v2/droplets"
+            ? FakeDigitalOcean.Error(HttpStatusCode.UnprocessableEntity, "unprocessable_entity", "limit web-0142")
+            : null;
+
+        var result = await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Refused, result.Outcome);
+        Assert.Equal(PanelRefusalReason.Other, result.Reason);
+    }
+
+    /// <summary>
+    /// A 422 that does not carry the platform's own error id is not read as a refusal.
+    /// </summary>
+    [Fact]
+    public async Task Create_UnprocessableWithAnotherId_Throws()
+    {
+        Harness.Cloud.Override = request => request.Method == HttpMethod.Post && request.Path == "/v2/droplets"
+            ? FakeDigitalOcean.Error(HttpStatusCode.UnprocessableEntity, "invalid_input")
+            : null;
+
+        await Assert.ThrowsAsync<DigitalOceanApiException>(
+            () => Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None));
+    }
+
+    /// <summary>
+    /// A create whose action ends in an error throws, so the host retries; the retry finds the droplet by its tag.
+    /// </summary>
+    [Fact]
+    public async Task Create_ActionFails_ThrowsAndTheRetryFindsTheDroplet()
+    {
+        Harness.Cloud.ActionsFail = true;
+        await Assert.ThrowsAsync<DigitalOceanApiException>(
+            () => Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None));
+        Harness.Cloud.ActionsFail = false;
+
+        var retry = await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.AlreadyApplied, retry.Outcome);
+        Assert.Single(Harness.Cloud.Droplets);
+    }
+
+    /// <summary>
+    /// An action that is still running after the last read throws instead of waiting for ever.
+    /// </summary>
+    [Fact]
+    public async Task Create_ActionNeverFinishes_ThrowsAfterTheBoundedWait()
+    {
+        Harness.Cloud.ActionPolls = int.MaxValue;
+
+        await Assert.ThrowsAsync<DigitalOceanApiException>(
+            () => Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None));
+
+        Assert.Equal(DigitalOceanPolling.MaxAttempts, Harness.Clock.Pauses);
+    }
+}

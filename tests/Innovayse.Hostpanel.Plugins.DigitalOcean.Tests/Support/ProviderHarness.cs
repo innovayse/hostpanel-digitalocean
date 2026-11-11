@@ -1,0 +1,157 @@
+using System.Globalization;
+using Hostpanel.Sdk.Plugins.Provisioning;
+using Hostpanel.Sdk.Plugins.VirtualServers;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Application;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
+using Microsoft.Extensions.Configuration;
+
+namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Support;
+
+/// <summary>
+/// The provider wired the way the host wires it, with the real classes and only the outside faked: a fake DigitalOcean
+/// behind a fake transport, a recording logger and a clock whose pauses take no time. It also builds the contexts the
+/// tests send.
+/// </summary>
+internal sealed class ProviderHarness
+{
+    /// <summary>
+    /// The root password every sample create asks for; synthetic.
+    /// </summary>
+    public const string SamplePassword = "Sample-pass-9154";
+
+    /// <summary>
+    /// The host name of the saved server; synthetic.
+    /// </summary>
+    public const string Host = "api.digitalocean.example.test";
+
+    /// <summary>
+    /// The region the plugin setting names by default.
+    /// </summary>
+    public const string Region = "fra1";
+
+    /// <summary>
+    /// The moment the stopped clock shows.
+    /// </summary>
+    public static readonly DateTimeOffset Now = new(2026, 11, 11, 9, 30, 0, TimeSpan.Zero);
+
+    /// <summary>
+    /// Initializes the harness with an empty account.
+    /// </summary>
+    /// <param name="region">The value of the region setting, or <see langword="null"/> to leave it unset.</param>
+    public ProviderHarness(string? region = Region)
+    {
+        Cloud = new FakeDigitalOcean();
+        Transport = new FakePanelTransport(Cloud);
+        Log = new RecordingLogger<DigitalOceanProvisioningProvider>();
+        Clock = new ManualTimeProvider(Now);
+        Provider = new DigitalOceanProvisioningProvider(Settings(region), Log, Transport, Clock);
+    }
+
+    /// <summary>
+    /// Gets the fake DigitalOcean.
+    /// </summary>
+    public FakeDigitalOcean Cloud { get; }
+
+    /// <summary>
+    /// Gets the fake transport.
+    /// </summary>
+    public FakePanelTransport Transport { get; }
+
+    /// <summary>
+    /// Gets the logger the provider writes to.
+    /// </summary>
+    public RecordingLogger<DigitalOceanProvisioningProvider> Log { get; }
+
+    /// <summary>
+    /// Gets the clock, which counts the pauses.
+    /// </summary>
+    public ManualTimeProvider Clock { get; }
+
+    /// <summary>
+    /// Gets the provider under test.
+    /// </summary>
+    public DigitalOceanProvisioningProvider Provider { get; }
+
+    /// <summary>
+    /// Builds the configuration the host composes for the plugin.
+    /// </summary>
+    /// <param name="region">The value of the region setting, or <see langword="null"/> to leave it unset.</param>
+    /// <returns>The configuration.</returns>
+    public static IConfiguration Settings(string? region)
+    {
+        var values = new Dictionary<string, string?>();
+        if (region is not null)
+        {
+            values[$"integration:{DigitalOceanProvisioningProvider.PluginId}:{DigitalOceanConfigKeys.Region}"] = region;
+        }
+
+        return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+    }
+
+    /// <summary>
+    /// Builds the saved server of the fake, reached over HTTPS on the default port.
+    /// </summary>
+    /// <param name="token">The token to use; the fake accepts <see cref="FakeDigitalOcean.Token"/>.</param>
+    /// <param name="useSsl">The server's SSL setting.</param>
+    /// <returns>The server.</returns>
+    public static PanelServerConnection Server(string? token = FakeDigitalOcean.Token, bool useSsl = true)
+    {
+        return new PanelServerConnection(7, "cloud-one", Host, null, null, useSsl, null, null, token);
+    }
+
+    /// <summary>
+    /// Builds the reference of a service.
+    /// </summary>
+    /// <param name="reference">The droplet's reference, or <see langword="null"/> for a create.</param>
+    /// <returns>The service.</returns>
+    public static PanelService Service(string? reference)
+    {
+        return new PanelService(42, reference);
+    }
+
+    /// <summary>
+    /// Builds the context of an operation on one droplet.
+    /// </summary>
+    /// <param name="droplet">The droplet the context is for.</param>
+    /// <returns>The context.</returns>
+    public static PanelAccountContext On(FakeDroplet droplet)
+    {
+        return new PanelAccountContext(Server(), Service(droplet.Id.ToString(CultureInfo.InvariantCulture)));
+    }
+
+    /// <summary>
+    /// Builds the context of an operation on a reference the platform does not hold.
+    /// </summary>
+    /// <returns>The context.</returns>
+    public static PanelAccountContext OnUnknown()
+    {
+        return new PanelAccountContext(Server(), Service("999999"));
+    }
+
+    /// <summary>
+    /// Builds a create for the sample client.
+    /// </summary>
+    /// <param name="name">The droplet name the host chose.</param>
+    /// <param name="plan">The size slug.</param>
+    /// <param name="image">The image slug.</param>
+    /// <param name="sshKey">An SSH public key, or <see langword="null"/> for none.</param>
+    /// <param name="password">The root password the host asks for.</param>
+    /// <returns>The context.</returns>
+    public static VirtualServerCreateContext Create(
+        string name = "web-0142",
+        string plan = "s-1vcpu-2gb",
+        string image = "ubuntu-24-04-x64",
+        string? sshKey = null,
+        string password = SamplePassword)
+    {
+        return new VirtualServerCreateContext(
+            Server(),
+            Service(null),
+            new PanelClientRef("client-1", "owner@example.test", "Sample Client"),
+            new PanelPackage(plan),
+            image,
+            name,
+            password,
+            sshKey);
+    }
+}

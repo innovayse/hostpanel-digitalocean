@@ -1,0 +1,39 @@
+{
+  "manifestVersion": 2,
+  "id": "digitalocean",
+  "name": "DigitalOcean",
+  "version": "1.0.0",
+  "author": "Innovayse",
+  "description": "Virtual servers on DigitalOcean: create, start, stop, reboot, suspend, unsuspend, terminate, rebuild, change plan, reset the root password, usage, plan and image lists and droplet listing.",
+  "type": "Provisioning",
+  "category": "Hosting / Provisioning",
+  "color": "#0080ff",
+  "tags": ["hosting", "provisioning", "virtual-server", "cloud", "digitalocean"],
+  "icon": "assets/icon.svg",
+  "entryPoint": "Innovayse.Hostpanel.Plugins.DigitalOcean.Application.DigitalOceanProvisioningProvider",
+  "sdkVersion": "1.0",
+  "license": "Proprietary",
+  "minHostVersion": "0.4.0",
+  "permissions": [],
+  "documentationUrl": "https://github.com/innovayse/hostpanel-digitalocean#readme",
+  "supportUrl": "https://github.com/innovayse/hostpanel-digitalocean/issues",
+  "showInIntegrations": true,
+  "integrationsCategory": "Provisioning",
+  "capabilities": [
+    "virtualServer",
+    "virtualServerList"
+  ],
+  "serverModules": [
+    "digitalocean"
+  ],
+  "settings": [
+    {
+      "key": "region",
+      "label": "Region",
+      "type": "text",
+      "required": true,
+      "description": "The slug of the region new droplets are created in, for example fra1 or nyc3.",
+      "placeholder": "fra1"
+    }
+  ]
+}

@@ -46,7 +46,7 @@ public sealed class DigitalOceanUserDataTests
     }
 
     /// <summary>
-    /// A password passes when it is not blank, short enough and free of control characters and half surrogates.
+    /// A password passes when it is not blank, short enough and free of control characters.
     /// </summary>
     /// <param name="password">The password.</param>
     /// <param name="expected">Whether it is acceptable.</param>
@@ -57,10 +57,22 @@ public sealed class DigitalOceanUserDataTests
     [InlineData("   ", false)]
     [InlineData("two\nlines", false)]
     [InlineData("tab\there", false)]
-    [InlineData("half\ud83dsurrogate", false)]
     public void IsValidPassword_Rule_IsApplied(string password, bool expected)
     {
         Assert.Equal(expected, DigitalOceanUserData.IsValidPassword(password));
+    }
+
+    /// <summary>
+    /// A character outside the basic plane, which a JSON string writes as a pair of escapes that a YAML string cannot
+    /// read, is refused, and a letter with an accent is not.
+    /// </summary>
+    [Fact]
+    public void IsValidPassword_CharacterOutsideTheBasicPlane_IsRefused()
+    {
+        var emoji = "pass" + char.ConvertFromUtf32(0x1F600);
+
+        Assert.False(DigitalOceanUserData.IsValidPassword(emoji));
+        Assert.True(DigitalOceanUserData.IsValidPassword("passé"));
     }
 
     /// <summary>

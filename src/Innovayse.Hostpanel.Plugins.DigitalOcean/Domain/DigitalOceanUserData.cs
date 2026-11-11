@@ -75,7 +75,8 @@ public static class DigitalOceanUserData
     /// <param name="password">The password the host sent.</param>
     /// <returns>
     /// <see langword="true"/> when the password is not blank, within the size limit and holds no control character
-    /// and no half of a surrogate pair, which a YAML string cannot carry.
+    /// and no character outside the basic plane, which a JSON string writes as a pair of escapes that a YAML string
+    /// cannot read.
     /// </returns>
     public static bool IsValidPassword(string password)
     {

@@ -1,0 +1,160 @@
+using Hostpanel.Sdk.Plugins.VirtualServers;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Dtos;
+
+namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure;
+
+/// <summary>
+/// The one place the platform's JSON shapes become Domain types. A member the plugin cannot do without (a droplet's id,
+/// name or size) that is missing means the answer is not the platform's, and is thrown instead of guessed.
+/// </summary>
+internal static class DigitalOceanWireMapper
+{
+    /// <summary>
+    /// The status word of an image that can be installed.
+    /// </summary>
+    private const string AvailableImage = "available";
+
+    /// <summary>
+    /// Maps a droplet.
+    /// </summary>
+    /// <param name="wire">
+    /// The droplet as the platform described it, or <see langword="null"/> when the answer held none.
+    /// </param>
+    /// <returns>The droplet.</returns>
+    /// <exception cref="DigitalOceanApiException">The droplet, its id, its name or its size is missing.</exception>
+    public static DigitalOceanDroplet ToDroplet(DigitalOceanDropletWire? wire)
+    {
+        if (wire is null || wire.Id <= 0 || string.IsNullOrEmpty(wire.Name) || string.IsNullOrEmpty(wire.SizeSlug))
+        {
+            throw new DigitalOceanApiException(
+                DigitalOceanApiFailureKind.InvalidAnswer,
+                "the answer holds a droplet without an id, a name or a size");
+        }
+
+        return new DigitalOceanDroplet(
+            wire.Id,
+            wire.Name,
+            DigitalOceanDropletStatuses.Parse(wire.Status),
+            wire.SizeSlug,
+            wire.Tags ?? [],
+            wire.Locked ?? false,
+            FirstPublic(wire.Networks?.V4, DigitalOceanAddresses.Ipv4),
+            FirstPublic(wire.Networks?.V6, DigitalOceanAddresses.Ipv6),
+            DigitalOceanSizes.MegabytesToBytes(wire.Memory),
+            DigitalOceanSizes.GigabytesToBytes(wire.Disk));
+    }
+
+    /// <summary>
+    /// Maps a size to a plan.
+    /// </summary>
+    /// <param name="wire">The size.</param>
+    /// <returns>The plan, or <see langword="null"/> for a size without a slug or one that cannot be ordered.</returns>
+    public static VirtualServerPlan? ToPlan(DigitalOceanSizeWire wire)
+    {
+        if (string.IsNullOrEmpty(wire.Slug) || wire.Available is not true)
+        {
+            return null;
+        }
+
+        return new VirtualServerPlan(
+            wire.Slug,
+            wire.Vcpus,
+            DigitalOceanSizes.MegabytesToBytes(wire.Memory),
+            DigitalOceanSizes.GigabytesToBytes(wire.Disk));
+    }
+
+    /// <summary>
+    /// Maps a distribution image. Its slug is its id: the slug is what a create and a rebuild take, and it stays valid
+    /// when the platform replaces the image by a newer build.
+    /// </summary>
+    /// <param name="wire">The image.</param>
+    /// <returns>
+    /// The image, or <see langword="null"/> for an image without a slug, a private one, or an unavailable one.
+    /// </returns>
+    public static VirtualServerImage? ToImage(DigitalOceanImageWire wire)
+    {
+        if (string.IsNullOrEmpty(wire.Slug) || wire.Public is not true || wire.Status != AvailableImage)
+        {
+            return null;
+        }
+
+        return new VirtualServerImage(wire.Slug, DisplayName(wire));
+    }
+
+    /// <summary>
+    /// Maps a page of droplets.
+    /// </summary>
+    /// <param name="wire">The answer.</param>
+    /// <param name="page">The number of the page the answer is for.</param>
+    /// <returns>The page.</returns>
+    public static DigitalOceanPage<DigitalOceanDroplet> ToDropletPage(DigitalOceanDropletsWire wire, int page)
+    {
+        var droplets = (wire.Droplets ?? []).Select(ToDroplet).ToList();
+        return new DigitalOceanPage<DigitalOceanDroplet>(droplets, NextPage(wire.Links, page), wire.Meta?.Total);
+    }
+
+    /// <summary>
+    /// Maps a page of sizes to plans, leaving out the ones that cannot be ordered.
+    /// </summary>
+    /// <param name="wire">The answer.</param>
+    /// <param name="page">The number of the page the answer is for.</param>
+    /// <returns>The page.</returns>
+    public static DigitalOceanPage<VirtualServerPlan> ToPlanPage(DigitalOceanSizesWire wire, int page)
+    {
+        var plans = (wire.Sizes ?? []).Select(ToPlan).OfType<VirtualServerPlan>().ToList();
+        return new DigitalOceanPage<VirtualServerPlan>(plans, NextPage(wire.Links, page), wire.Meta?.Total);
+    }
+
+    /// <summary>
+    /// Maps a page of images, leaving out the ones that cannot be installed.
+    /// </summary>
+    /// <param name="wire">The answer.</param>
+    /// <param name="page">The number of the page the answer is for.</param>
+    /// <returns>The page.</returns>
+    public static DigitalOceanPage<VirtualServerImage> ToImagePage(DigitalOceanImagesWire wire, int page)
+    {
+        var images = (wire.Images ?? []).Select(ToImage).OfType<VirtualServerImage>().ToList();
+        return new DigitalOceanPage<VirtualServerImage>(images, NextPage(wire.Links, page), wire.Meta?.Total);
+    }
+
+    /// <summary>
+    /// Works out the number of the next page. The plugin builds its own page numbers, so it only asks whether the
+    /// platform links a next page.
+    /// </summary>
+    /// <param name="links">The links of the answer, or <see langword="null"/>.</param>
+    /// <param name="page">The number of the page the answer is for.</param>
+    /// <returns>The number of the next page, or <see langword="null"/> on the last page.</returns>
+    private static int? NextPage(DigitalOceanLinksWire? links, int page)
+    {
+        return string.IsNullOrEmpty(links?.Pages?.Next) ? null : page + 1;
+    }
+
+    /// <summary>
+    /// Picks the first public address of a network list that parses as an address.
+    /// </summary>
+    /// <param name="networks">The addresses of one family, or <see langword="null"/>.</param>
+    /// <param name="parse">Reads one address, giving <see langword="null"/> for text that is not one.</param>
+    /// <returns>The address, or <see langword="null"/> when the droplet has no public one yet.</returns>
+    private static string? FirstPublic(IReadOnlyList<DigitalOceanNetworkWire>? networks, Func<string?, string?> parse)
+    {
+        return (networks ?? [])
+            .Where(network => network.Type == DigitalOceanAddresses.PublicType)
+            .Select(network => parse(network.IpAddress))
+            .FirstOrDefault(address => address is not null);
+    }
+
+    /// <summary>
+    /// Builds the name an admin picks an image by: the distribution and its version, or the version alone.
+    /// </summary>
+    /// <param name="wire">The image, which has a slug.</param>
+    /// <returns>The display name; the slug when the platform names the image nothing else.</returns>
+    private static string DisplayName(DigitalOceanImageWire wire)
+    {
+        var parts = new[] { wire.Distribution, wire.Name }.Where(part => !string.IsNullOrWhiteSpace(part));
+        var name = string.Join(' ', parts);
+        return name.Length == 0 ? wire.Slug ?? string.Empty : name;
+    }
+}

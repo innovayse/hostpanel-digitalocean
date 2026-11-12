@@ -2,9 +2,10 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 
 /// <summary>
 /// Why an operation ended with an exception instead of an outcome: every kind leaves the result unknown, so the host
-/// retries. The values are explicit and start at 1; a value is never renumbered.
+/// retries. The values are explicit and start at 1; a value is never renumbered. The enum is internal, like the
+/// exception that carries it, because the host never refers to either.
 /// </summary>
-public enum DigitalOceanApiFailureKind
+internal enum DigitalOceanApiFailureKind
 {
     /// <summary>
     /// The platform answered HTTP 429: the account is calling too fast.

@@ -39,6 +39,10 @@ creates the plugin and the plugin has to compose itself. `Architecture/LayerDepe
 ## What a plugin may and may not do
 
 - **Never carry the host's assemblies.** The SDK is referenced with `ExcludeAssets="runtime"`: the host already loads it.
+- **Only the entry point is public.** The host creates the provider and refers to nothing else, so every other type is
+  internal, the exception and its failure kinds included. A type is never widened only so a test can reach it: the test
+  project sees the internals, and because xUnit needs public test classes and methods, a theory takes an internal enum
+  by name and parses it inside the test. `Architecture/LayerDependencyTests` enforces it.
 - **Reach the platform only through `IPanelTransport`.** The plugin never creates its own `HttpClient`.
 - **Send the token to `api.digitalocean.com` on port 443 over HTTPS and nowhere else.** A server record that names another
   host or port, or no SSL, gets no endpoint and no request. An answer whose final request, after redirects, went to

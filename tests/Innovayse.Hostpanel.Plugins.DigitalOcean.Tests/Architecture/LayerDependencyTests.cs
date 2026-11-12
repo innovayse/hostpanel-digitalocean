@@ -128,6 +128,19 @@ public sealed class LayerDependencyTests
     }
 
     /// <summary>
+    /// The entry point is the only public type of the assembly. The host creates the provider and refers to nothing
+    /// else, so every other type, the failure kinds and the exception included, stays internal, and no type is
+    /// widened only so a test can reach it (the test project sees the internals of the plugin).
+    /// </summary>
+    [Fact]
+    public void EntryPoint_IsTheOnlyPublicType()
+    {
+        var exported = PluginAssembly.GetExportedTypes();
+
+        Assert.Equal(typeof(DigitalOceanProvisioningProvider), Assert.Single(exported));
+    }
+
+    /// <summary>
     /// Lists the types of one layer, nested and compiler generated ones included.
     /// </summary>
     /// <param name="layer">The layer folder.</param>

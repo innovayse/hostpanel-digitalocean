@@ -96,24 +96,31 @@ public sealed class DigitalOceanFailureTests
     /// <summary>
     /// Transient and unknown answers leave the outcome unknown for every operation: each throws instead of answering,
     /// the exception says which kind of answer it was and carries the HTTP status, and what it throws names neither the
-    /// droplet, nor the token, nor the platform's text.
+    /// droplet, nor the token, nor the platform's text. The kind is passed by name, because it is internal to the
+    /// plugin and a public test method cannot take it as a parameter.
     /// </summary>
     /// <param name="status">The HTTP status.</param>
     /// <param name="id">The error id.</param>
-    /// <param name="kind">The kind the exception must carry.</param>
+    /// <param name="kindName">
+    /// The name of the <see cref="DigitalOceanApiFailureKind"/> the exception must carry.
+    /// </param>
     [Theory]
-    [InlineData(HttpStatusCode.TooManyRequests, "too_many_requests", DigitalOceanApiFailureKind.RateLimited)]
-    [InlineData(HttpStatusCode.InternalServerError, "server_error", DigitalOceanApiFailureKind.ServerError)]
-    [InlineData(HttpStatusCode.BadGateway, "bad_gateway", DigitalOceanApiFailureKind.ServerError)]
-    [InlineData(HttpStatusCode.ServiceUnavailable, "service_unavailable", DigitalOceanApiFailureKind.ServerError)]
-    [InlineData(HttpStatusCode.Conflict, "conflict", DigitalOceanApiFailureKind.InvalidAnswer)]
-    [InlineData(HttpStatusCode.BadRequest, "bad_request", DigitalOceanApiFailureKind.InvalidAnswer)]
-    [InlineData(HttpStatusCode.NotFound, "route_not_found", DigitalOceanApiFailureKind.InvalidAnswer)]
+    [InlineData(HttpStatusCode.TooManyRequests, "too_many_requests", nameof(DigitalOceanApiFailureKind.RateLimited))]
+    [InlineData(HttpStatusCode.InternalServerError, "server_error", nameof(DigitalOceanApiFailureKind.ServerError))]
+    [InlineData(HttpStatusCode.BadGateway, "bad_gateway", nameof(DigitalOceanApiFailureKind.ServerError))]
+    [InlineData(
+        HttpStatusCode.ServiceUnavailable,
+        "service_unavailable",
+        nameof(DigitalOceanApiFailureKind.ServerError))]
+    [InlineData(HttpStatusCode.Conflict, "conflict", nameof(DigitalOceanApiFailureKind.InvalidAnswer))]
+    [InlineData(HttpStatusCode.BadRequest, "bad_request", nameof(DigitalOceanApiFailureKind.InvalidAnswer))]
+    [InlineData(HttpStatusCode.NotFound, "route_not_found", nameof(DigitalOceanApiFailureKind.InvalidAnswer))]
     public async Task EveryOperation_TransientOrUnknownAnswer_Throws(
         HttpStatusCode status,
         string id,
-        DigitalOceanApiFailureKind kind)
+        string kindName)
     {
+        var kind = Enum.Parse<DigitalOceanApiFailureKind>(kindName);
         var droplet = Harness.Cloud.AddDroplet("web-0142");
         Harness.Cloud.Override = _ => FakeDigitalOcean.Error(status, id, EchoedMessage);
 

@@ -8,11 +8,11 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 /// <param name="Timeout">
 /// The most time one call may take, from sending the request to the last byte of the answer.
 /// </param>
-public sealed record DigitalOceanRequestLimits(int MaxResponseBytes, TimeSpan Timeout)
+internal sealed record DigitalOceanRequestLimits(int MaxResponseBytes, TimeSpan Timeout)
 {
     /// <summary>
-    /// The most bytes of one answer the plugin reads by default (8 MiB); the largest answer, a page of 200 droplets,
-    /// is far smaller.
+    /// The most bytes of one answer the plugin reads by default (8 MiB); the largest answer, a page of 200 droplets, is
+    /// far smaller.
     /// </summary>
     public const int DefaultMaxResponseBytes = 8 * 1024 * 1024;
 

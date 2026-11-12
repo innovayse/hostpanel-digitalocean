@@ -3,7 +3,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 /// <summary>
 /// The state of a DigitalOcean action, the unit of work behind every change of a droplet. The values start at 1.
 /// </summary>
-public enum DigitalOceanActionState
+internal enum DigitalOceanActionState
 {
     /// <summary>
     /// The action is still running; the plugin polls it.

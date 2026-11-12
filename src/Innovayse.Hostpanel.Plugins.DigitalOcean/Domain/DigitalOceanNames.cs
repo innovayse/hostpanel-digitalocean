@@ -6,7 +6,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 /// starting or ending with a hyphen, each at most 63 characters and the whole name at most 253. Anything else is
 /// refused before a request is sent.
 /// </summary>
-public static class DigitalOceanNames
+internal static class DigitalOceanNames
 {
     /// <summary>
     /// The most characters a whole name may have.

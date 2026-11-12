@@ -17,8 +17,7 @@ public sealed class DigitalOceanAddressesTests
     }
 
     /// <summary>
-    /// Text that is not a dotted IPv4 address gives nothing: a short form, a network, an IPv6 address, a bad
-    /// octet or none.
+    /// Text that is not a dotted IPv4 address gives nothing: a short form, a network, IPv6, a bad octet or none.
     /// </summary>
     /// <param name="text">The text.</param>
     [Theory]

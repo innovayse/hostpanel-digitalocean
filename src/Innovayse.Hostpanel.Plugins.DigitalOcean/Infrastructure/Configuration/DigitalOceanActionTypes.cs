@@ -3,7 +3,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 /// <summary>
 /// The <c>type</c> words of the droplet actions the plugin posts, and the kind of resource a tag is put on.
 /// </summary>
-public static class DigitalOceanActionTypes
+internal static class DigitalOceanActionTypes
 {
     /// <summary>
     /// The action that powers a droplet on.
@@ -11,7 +11,12 @@ public static class DigitalOceanActionTypes
     public const string PowerOn = "power_on";
 
     /// <summary>
-    /// The action that powers a droplet off, hard.
+    /// The action that asks the system of a droplet to shut down, which is graceful.
+    /// </summary>
+    public const string Shutdown = "shutdown";
+
+    /// <summary>
+    /// The action that cuts the power of a droplet, hard.
     /// </summary>
     public const string PowerOff = "power_off";
 
@@ -24,16 +29,6 @@ public static class DigitalOceanActionTypes
     /// The action that moves a droplet to another size.
     /// </summary>
     public const string Resize = "resize";
-
-    /// <summary>
-    /// The action that reinstalls a droplet from an image.
-    /// </summary>
-    public const string Rebuild = "rebuild";
-
-    /// <summary>
-    /// The action that resets the root password.
-    /// </summary>
-    public const string PasswordReset = "password_reset";
 
     /// <summary>
     /// The kind of resource a tag is put on: a droplet.

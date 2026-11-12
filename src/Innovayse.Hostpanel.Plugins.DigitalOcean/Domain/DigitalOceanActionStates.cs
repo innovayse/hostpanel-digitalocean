@@ -5,7 +5,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 /// <summary>
 /// Reads the status words of a DigitalOcean action.
 /// </summary>
-public static class DigitalOceanActionStates
+internal static class DigitalOceanActionStates
 {
     /// <summary>
     /// The word for an action that is still running.

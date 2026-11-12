@@ -46,12 +46,21 @@ internal static class RepositoryFiles
     }
 
     /// <summary>
+    /// Reads the text of the manifest as written in the repository, the one place any test reads it from.
+    /// </summary>
+    /// <returns>The text of <c>plugin.json</c>.</returns>
+    public static string ReadManifestText()
+    {
+        return File.ReadAllText(InPlugin("plugin.json"));
+    }
+
+    /// <summary>
     /// Reads the manifest as written in the repository.
     /// </summary>
     /// <returns>The parsed manifest; the caller disposes it.</returns>
     public static JsonDocument ReadManifest()
     {
-        return JsonDocument.Parse(File.ReadAllText(InPlugin("plugin.json")));
+        return JsonDocument.Parse(ReadManifestText());
     }
 
     /// <summary>

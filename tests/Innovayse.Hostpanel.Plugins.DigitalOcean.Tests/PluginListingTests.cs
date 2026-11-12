@@ -92,8 +92,7 @@ public sealed class PluginListingTests
     }
 
     /// <summary>
-    /// The cover is a real WebP image of 1600 by 1000 inside the marketplace limits, in the folder that ships in
-    /// the package.
+    /// The cover is a real WebP image of 1600 by 1000 inside the marketplace limits, in the folder that ships.
     /// </summary>
     [Fact]
     public void Cover_IsARealWebpImageOf1600By1000()

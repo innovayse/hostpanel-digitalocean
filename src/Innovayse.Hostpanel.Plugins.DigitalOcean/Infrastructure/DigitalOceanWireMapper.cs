@@ -1,5 +1,6 @@
 using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Dtos;
 
@@ -28,7 +29,9 @@ internal static class DigitalOceanWireMapper
     {
         if (wire is null || wire.Id <= 0 || string.IsNullOrEmpty(wire.Name) || string.IsNullOrEmpty(wire.SizeSlug))
         {
-            throw new DigitalOceanApiException("the answer holds a droplet without an id, a name or a size");
+            throw new DigitalOceanApiException(
+                DigitalOceanApiFailureKind.InvalidAnswer,
+                "the answer holds a droplet without an id, a name or a size");
         }
 
         return new DigitalOceanDroplet(
@@ -69,8 +72,7 @@ internal static class DigitalOceanWireMapper
     /// </summary>
     /// <param name="wire">The image.</param>
     /// <returns>
-    /// The image, or <see langword="null"/> for an image without a slug, one that is not public, or one that cannot
-    /// be installed.
+    /// The image, or <see langword="null"/> for an image without a slug, a private one, or an unavailable one.
     /// </returns>
     public static VirtualServerImage? ToImage(DigitalOceanImageWire wire)
     {
@@ -136,7 +138,7 @@ internal static class DigitalOceanWireMapper
     /// <param name="networks">The addresses of one family, or <see langword="null"/>.</param>
     /// <param name="parse">Reads one address, giving <see langword="null"/> for text that is not one.</param>
     /// <returns>The address, or <see langword="null"/> when the droplet has no public one yet.</returns>
-    private static string? FirstPublic(List<DigitalOceanNetworkWire>? networks, Func<string?, string?> parse)
+    private static string? FirstPublic(IReadOnlyList<DigitalOceanNetworkWire>? networks, Func<string?, string?> parse)
     {
         return (networks ?? [])
             .Where(network => network.Type == DigitalOceanAddresses.PublicType)

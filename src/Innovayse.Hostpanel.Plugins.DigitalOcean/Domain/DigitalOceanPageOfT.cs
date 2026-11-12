@@ -9,4 +9,4 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 /// <param name="Total">
 /// How many items the whole list holds when the platform says, otherwise <see langword="null"/>.
 /// </param>
-public sealed record DigitalOceanPage<T>(IReadOnlyList<T> Items, int? NextPage, int? Total);
+internal sealed record DigitalOceanPage<T>(IReadOnlyList<T> Items, int? NextPage, int? Total);

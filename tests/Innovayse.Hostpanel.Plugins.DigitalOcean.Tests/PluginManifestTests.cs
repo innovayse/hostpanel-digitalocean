@@ -6,6 +6,7 @@ using Hostpanel.Sdk.Plugins.Provisioning;
 using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Application;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Support;
 
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests;
 
@@ -23,13 +24,12 @@ public sealed class PluginManifestTests
     };
 
     /// <summary>
-    /// Loads the manifest copied next to the test assembly.
+    /// Loads the manifest as written in the repository.
     /// </summary>
     /// <returns>The manifest.</returns>
     private static PluginManifest Load()
     {
-        var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "plugin.json"));
-        return JsonSerializer.Deserialize<PluginManifest>(text, Options)
+        return JsonSerializer.Deserialize<PluginManifest>(RepositoryFiles.ReadManifestText(), Options)
             ?? throw new InvalidOperationException("The manifest is empty.");
     }
 

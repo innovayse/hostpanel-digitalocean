@@ -16,7 +16,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 /// <param name="UserData">
 /// The cloud-init configuration that sets the root password and authorizes a key. Secret.
 /// </param>
-public sealed record DigitalOceanNewDroplet(
+internal sealed record DigitalOceanNewDroplet(
     string Name,
     string Region,
     string SizeSlug,

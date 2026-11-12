@@ -64,7 +64,7 @@ public sealed class DigitalOceanContractTests
             3,
             CancellationToken.None);
         Assert.Equal(PanelOperationOutcome.Succeeded, first.Outcome);
-        Assert.Equal(["power_off"], Harness.Cloud.ActionTypesPosted(droplet.Id));
+        Assert.Equal(["shutdown"], Harness.Cloud.ActionTypesPosted(droplet.Id));
     }
 
     /// <summary>
@@ -82,7 +82,7 @@ public sealed class DigitalOceanContractTests
             CancellationToken.None);
         Assert.Equal(PanelOperationOutcome.Succeeded, first.Outcome);
         Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Post, "tags/hostpanel-suspended/resources"));
-        Assert.Equal(["power_off"], Harness.Cloud.ActionTypesPosted(droplet.Id));
+        Assert.Equal(["shutdown"], Harness.Cloud.ActionTypesPosted(droplet.Id));
         Assert.Contains("hostpanel-suspended", droplet.Tags);
     }
 
@@ -138,12 +138,11 @@ public sealed class DigitalOceanContractTests
             CancellationToken.None);
         Assert.Equal(PanelOperationOutcome.Succeeded, first.Outcome);
         Assert.Equal("s-2vcpu-4gb", droplet.SizeSlug);
-        Assert.Equal(["power_off", "resize", "power_on"], Harness.Cloud.ActionTypesPosted(droplet.Id));
+        Assert.Equal(["shutdown", "resize", "power_on"], Harness.Cloud.ActionTypesPosted(droplet.Id));
     }
 
     /// <summary>
-    /// Every operation answers NotFound for a droplet the platform does not hold, and the terminate
-    /// answers AlreadyApplied.
+    /// Every operation answers NotFound for a droplet the platform lacks, except terminate: AlreadyApplied.
     /// </summary>
     [Fact]
     public async Task UnknownServer_IsNotFound()

@@ -5,7 +5,7 @@ using Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Support;
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Infrastructure;
 
 /// <summary>
-/// Where the plugin sends its requests and how it signs them.
+/// Where the plugin sends its requests, which is DigitalOcean and nowhere else, and how it signs them.
 /// </summary>
 public sealed class DigitalOceanEndpointTests
 {
@@ -41,19 +41,19 @@ public sealed class DigitalOceanEndpointTests
     }
 
     /// <summary>
-    /// A saved port is honoured.
+    /// The port 443 written out and the host name in other letter case are the same address as the default.
     /// </summary>
     [Fact]
-    public void TryCreate_WithPort_UsesIt()
+    public void TryCreate_SameAddressWrittenDifferently_IsAccepted()
     {
-        var endpoint = DigitalOceanEndpoint.TryCreate(Saved(port: 8443));
+        var endpoint = DigitalOceanEndpoint.TryCreate(Saved(host: "API.DigitalOcean.com", port: 443));
 
-        Assert.Equal(8443, endpoint?.BaseAddress.Port);
+        Assert.Equal($"https://{ProviderHarness.Host}/", endpoint?.BaseAddress.AbsoluteUri);
     }
 
     /// <summary>
-    /// A record that cannot be used gets no endpoint: no token, a space or a control character in it, no SSL, a bad
-    /// host name or a bad port.
+    /// A record that cannot be used gets no endpoint: no token, a space or a control character in it, no SSL, or a host
+    /// name or a port that is not DigitalOcean's. The token is never sent anywhere else.
     /// </summary>
     /// <param name="host">The host name.</param>
     /// <param name="port">The port.</param>
@@ -67,6 +67,12 @@ public sealed class DigitalOceanEndpointTests
     [InlineData(ProviderHarness.Host, null, false, FakeDigitalOcean.Token)]
     [InlineData("", null, true, FakeDigitalOcean.Token)]
     [InlineData("bad host name", null, true, FakeDigitalOcean.Token)]
+    [InlineData("api.digitalocean.example.test", null, true, FakeDigitalOcean.Token)]
+    [InlineData("localhost", null, true, FakeDigitalOcean.Token)]
+    [InlineData("203.0.113.7", null, true, FakeDigitalOcean.Token)]
+    [InlineData("api.digitalocean.com.example.test", null, true, FakeDigitalOcean.Token)]
+    [InlineData(ProviderHarness.Host, 8443, true, FakeDigitalOcean.Token)]
+    [InlineData(ProviderHarness.Host, 80, true, FakeDigitalOcean.Token)]
     [InlineData(ProviderHarness.Host, 0, true, FakeDigitalOcean.Token)]
     [InlineData(ProviderHarness.Host, 70000, true, FakeDigitalOcean.Token)]
     public void TryCreate_Unusable_GivesNothing(string host, int? port, bool useSsl, string? token)

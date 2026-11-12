@@ -11,10 +11,11 @@ using Microsoft.Extensions.Logging;
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure;
 
 /// <summary>
-/// Calls one DigitalOcean account over the client the host's transport provides. Reads are GET; every change is a
-/// POST or a DELETE with a JSON body, so no secret is ever in an address. A call that starts an action returns only
-/// after the action ended; a clear, final refusal is a failed result, and any other unexpected answer is thrown (see
-/// <see cref="DigitalOceanSender"/> and <see cref="DigitalOceanActionWaiter"/>).
+/// Calls one DigitalOcean account over the client the host's transport provides. Reads are GET; every change is a POST
+/// or a DELETE with a JSON body, so no secret is ever in an address. A call that starts an action returns only after
+/// the action ended; a clear, final refusal is a failed result, and any other unexpected answer is thrown (see
+/// <see cref="DigitalOceanSender"/> and <see cref="DigitalOceanActionWaiter"/>). A power off asks the system to shut
+/// down first and cuts the power only when that does not end.
 /// </summary>
 internal sealed class DigitalOceanApiClient : IDigitalOceanApi
 {
@@ -58,29 +59,32 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
     }
 
     /// <inheritdoc/>
-    public async Task<DigitalOceanResult<DigitalOceanDroplet>> FindDropletAsync(
-        string name,
+    public async Task<DigitalOceanResult<IReadOnlyList<DigitalOceanDroplet>>> ListServiceDropletsAsync(
         int serviceId,
         CancellationToken ct)
     {
         var droplets = await ReadAllAsync<DigitalOceanDropletsWire, DigitalOceanDroplet>(
-            DigitalOceanOperations.FindDroplet,
+            DigitalOceanOperations.FindDroplets,
             DigitalOceanPaths.Droplets,
             [Pair(DigitalOceanQuery.TagName, DigitalOceanTags.ForService(serviceId))],
             DigitalOceanWireMapper.ToDropletPage,
             ct);
-        return PickOne(droplets, droplet => droplet.Name == name);
+        return droplets.Failure is { } failure
+            ? DigitalOceanResult<IReadOnlyList<DigitalOceanDroplet>>.Fail(failure)
+            : DigitalOceanResult<IReadOnlyList<DigitalOceanDroplet>>.Accept(
+                droplets.Value.Where(droplet => DigitalOceanTags.IsOwnedBy(droplet.Tags, serviceId)).ToList());
     }
 
     /// <inheritdoc/>
     public async Task<DigitalOceanResult<DigitalOceanPage<DigitalOceanDroplet>>> ListDropletsAsync(
         int page,
+        int perPage,
         CancellationToken ct)
     {
         var call = DigitalOceanCall.Get(
             DigitalOceanOperations.ListDroplets,
             DigitalOceanPaths.Droplets,
-            PageQuery(page));
+            PageQuery(page, perPage));
         var reply = await _sender.SendAsync<DigitalOceanDropletsWire>(call, ct);
         return reply.Failure is { } failure
             ? DigitalOceanResult<DigitalOceanPage<DigitalOceanDroplet>>.Fail(failure)
@@ -168,12 +172,19 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
         if (created is null || created.Id <= 0 || action is null || action.Id <= 0)
         {
             throw new DigitalOceanApiException(
+                DigitalOceanApiFailureKind.InvalidAnswer,
                 DigitalOceanOperations.CreateDroplet,
                 "the answer holds no droplet or no action to wait for");
         }
 
-        await _waiter.WaitAsync(action.Id, DigitalOceanActionState.InProgress, ct);
-        return await GetDropletAsync(created.Id, ct);
+        await _waiter.WaitAsync(action.Id, DigitalOceanActionState.InProgress, DigitalOceanPolling.Deadline, ct);
+        return await _waiter.WaitUntilCreatedAsync(created.Id, ct);
+    }
+
+    /// <inheritdoc/>
+    public Task<DigitalOceanResult<DigitalOceanDroplet>> WaitUntilCreatedAsync(long id, CancellationToken ct)
+    {
+        return _waiter.WaitUntilCreatedAsync(id, ct);
     }
 
     /// <inheritdoc/>
@@ -183,17 +194,33 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
             DigitalOceanOperations.PowerOn,
             id,
             new DigitalOceanPowerActionWire(DigitalOceanActionTypes.PowerOn),
+            DigitalOceanPolling.Deadline,
             ct);
     }
 
     /// <inheritdoc/>
-    public Task<DigitalOceanResult> PowerOffAsync(long id, CancellationToken ct)
+    public async Task<DigitalOceanResult> PowerOffAsync(long id, CancellationToken ct)
     {
-        return RunAsync(
-            DigitalOceanOperations.PowerOff,
-            id,
-            new DigitalOceanPowerActionWire(DigitalOceanActionTypes.PowerOff),
-            ct);
+        try
+        {
+            return await RunAsync(
+                DigitalOceanOperations.Shutdown,
+                id,
+                new DigitalOceanPowerActionWire(DigitalOceanActionTypes.Shutdown),
+                DigitalOceanPolling.Shutdown,
+                ct);
+        }
+        catch (DigitalOceanApiException exception)
+            when (exception.Kind is DigitalOceanApiFailureKind.ActionFailed or DigitalOceanApiFailureKind.Timeout)
+        {
+            // The system did not shut down by itself in time, so the power is cut.
+            return await RunAsync(
+                DigitalOceanOperations.PowerOff,
+                id,
+                new DigitalOceanPowerActionWire(DigitalOceanActionTypes.PowerOff),
+                DigitalOceanPolling.Deadline,
+                ct);
+        }
     }
 
     /// <inheritdoc/>
@@ -203,6 +230,7 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
             DigitalOceanOperations.Reboot,
             id,
             new DigitalOceanPowerActionWire(DigitalOceanActionTypes.Reboot),
+            DigitalOceanPolling.Deadline,
             ct);
     }
 
@@ -262,26 +290,7 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
             DigitalOceanOperations.Resize,
             id,
             new DigitalOceanResizeActionWire(DigitalOceanActionTypes.Resize, sizeSlug, true),
-            ct);
-    }
-
-    /// <inheritdoc/>
-    public Task<DigitalOceanResult> RebuildAsync(long id, string imageSlug, CancellationToken ct)
-    {
-        return RunAsync(
-            DigitalOceanOperations.Rebuild,
-            id,
-            new DigitalOceanRebuildActionWire(DigitalOceanActionTypes.Rebuild, imageSlug),
-            ct);
-    }
-
-    /// <inheritdoc/>
-    public Task<DigitalOceanResult> ResetPasswordAsync(long id, CancellationToken ct)
-    {
-        return RunAsync(
-            DigitalOceanOperations.ResetPassword,
-            id,
-            new DigitalOceanPowerActionWire(DigitalOceanActionTypes.PasswordReset),
+            DigitalOceanPolling.Deadline,
             ct);
     }
 
@@ -297,16 +306,17 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
     }
 
     /// <summary>
-    /// Builds the arguments that ask for one page of the full size.
+    /// Builds the arguments that ask for one page.
     /// </summary>
     /// <param name="page">The number of the page.</param>
+    /// <param name="perPage">How many items one page holds.</param>
     /// <returns>The arguments.</returns>
-    private static List<KeyValuePair<string, string>> PageQuery(int page)
+    private static List<KeyValuePair<string, string>> PageQuery(int page, int perPage)
     {
         return
         [
             Pair(DigitalOceanQuery.Page, page.ToString(CultureInfo.InvariantCulture)),
-            Pair(DigitalOceanQuery.PerPage, DigitalOceanPaging.PageSize.ToString(CultureInfo.InvariantCulture)),
+            Pair(DigitalOceanQuery.PerPage, perPage.ToString(CultureInfo.InvariantCulture)),
         ];
     }
 
@@ -368,7 +378,8 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
         var items = new List<TItem>();
         for (var page = DigitalOceanPaging.FirstPage; page <= DigitalOceanPaging.MaxPages; page++)
         {
-            var call = DigitalOceanCall.Get(operation, path, [.. filter, .. PageQuery(page)]);
+            var paging = PageQuery(page, DigitalOceanPaging.PageSize);
+            var call = DigitalOceanCall.Get(operation, path, [.. filter, .. paging]);
             var reply = await _sender.SendAsync<TWire>(call, ct);
             if (reply.Failure is { } failure)
             {
@@ -383,7 +394,10 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
             }
         }
 
-        throw new DigitalOceanApiException(operation, "the list does not end");
+        throw new DigitalOceanApiException(
+            DigitalOceanApiFailureKind.InvalidAnswer,
+            operation,
+            "the list does not end");
     }
 
     /// <summary>
@@ -392,12 +406,18 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
     /// <param name="operation">The label of the call.</param>
     /// <param name="id">The platform's id of the droplet.</param>
     /// <param name="body">The body that names the action.</param>
+    /// <param name="limit">The longest the wait for the action may last.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Success, or the refusal.</returns>
     /// <exception cref="DigitalOceanApiException">
     /// The answer holds no action, or the action did not succeed.
     /// </exception>
-    private async Task<DigitalOceanResult> RunAsync(string operation, long id, object body, CancellationToken ct)
+    private async Task<DigitalOceanResult> RunAsync(
+        string operation,
+        long id,
+        object body,
+        TimeSpan limit,
+        CancellationToken ct)
     {
         var call = DigitalOceanCall.Post(operation, DigitalOceanPaths.DropletActions(id), body);
         var reply = await _sender.SendAsync<DigitalOceanActionEnvelopeWire>(call, ct);
@@ -409,10 +429,13 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
         var action = reply.Value.Action;
         if (action is null || action.Id <= 0)
         {
-            throw new DigitalOceanApiException(operation, "the answer holds no action");
+            throw new DigitalOceanApiException(
+                DigitalOceanApiFailureKind.InvalidAnswer,
+                operation,
+                "the answer holds no action");
         }
 
-        await _waiter.WaitAsync(action.Id, DigitalOceanActionStates.Parse(action.Status), ct);
+        await _waiter.WaitAsync(action.Id, DigitalOceanActionStates.Parse(action.Status), limit, ct);
         return DigitalOceanResult.Accept();
     }
 }

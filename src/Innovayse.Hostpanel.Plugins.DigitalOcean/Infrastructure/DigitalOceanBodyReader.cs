@@ -1,4 +1,5 @@
 using System.Text;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
 
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure;
@@ -64,6 +65,10 @@ internal static class DigitalOceanBodyReader
     /// <returns>The exception.</returns>
     private static DigitalOceanApiException TooLarge(string operation, int status)
     {
-        return new DigitalOceanApiException(operation, status, "the answer is larger than the plugin reads");
+        return new DigitalOceanApiException(
+            DigitalOceanApiFailureKind.TooLarge,
+            operation,
+            status,
+            "the answer is larger than the plugin reads");
     }
 }

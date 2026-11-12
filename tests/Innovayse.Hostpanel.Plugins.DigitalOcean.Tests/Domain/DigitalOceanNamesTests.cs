@@ -22,8 +22,7 @@ public sealed class DigitalOceanNamesTests
     }
 
     /// <summary>
-    /// Names that break the rule are invalid: capitals, underscores, spaces, hyphens at an end, empty labels
-    /// and nothing.
+    /// Names that break the rule are invalid: capitals, underscores, spaces, end hyphens, empty labels and nothing.
     /// </summary>
     /// <param name="name">The name.</param>
     [Theory]

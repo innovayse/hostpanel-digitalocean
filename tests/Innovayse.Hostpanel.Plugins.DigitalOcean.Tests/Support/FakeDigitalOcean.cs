@@ -24,8 +24,7 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
     private const string Prefix = "/v2/";
 
     /// <summary>
-    /// The sizes the fake offers: slug, processors, memory in megabytes, disk in gigabytes and whether it can
-    /// be ordered.
+    /// The sizes the fake offers: slug, processors, memory in megabytes, disk in gigabytes and if it can be ordered.
     /// </summary>
     private static readonly (string Slug, int Vcpus, int Memory, int Disk, bool Available)[] SizeTable =
     [
@@ -82,10 +81,20 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
     public bool ActionsFail { get; set; }
 
     /// <summary>
-    /// Gets or sets a function that may answer a request in place of the fake, or return <see langword="null"/> to
-    /// let it through.
+    /// Gets or sets a function that may answer a request in place of the fake, or return <see langword="null"/> to let
+    /// it through.
     /// </summary>
     public Func<RecordedRequest, HttpResponseMessage?>? Override { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether a shutdown action ends in an error and leaves the droplet running.
+    /// </summary>
+    public bool ShutdownFails { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether a shutdown action never ends and leaves the droplet running.
+    /// </summary>
+    public bool ShutdownHangs { get; set; }
 
     /// <summary>
     /// Gets or sets the token the fake accepts.
@@ -431,12 +440,18 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
     }
 
     /// <summary>
-    /// Describes one droplet.
+    /// Describes one droplet. A droplet that is still being created becomes active at the read that ends its wait.
     /// </summary>
     /// <param name="droplet">The droplet.</param>
     /// <returns>The answer.</returns>
     private static HttpResponseMessage ReadDroplet(FakeDroplet droplet)
     {
+        if (droplet.ReadsUntilActive > 0)
+        {
+            droplet.ReadsUntilActive--;
+            droplet.Status = droplet.ReadsUntilActive == 0 ? "active" : droplet.Status;
+        }
+
         return Json(HttpStatusCode.OK, new Dictionary<string, object?> { ["droplet"] = DropletJson(droplet) });
     }
 
@@ -587,12 +602,14 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
     /// <summary>
     /// Starts an action and gives its id.
     /// </summary>
+    /// <param name="type">The type word of the action, or <see langword="null"/> for the action of a create.</param>
     /// <returns>The id of the action.</returns>
-    private long NewAction()
+    private long NewAction(string? type = null)
     {
         var id = _nextActionId++;
-        _pendingReads[id] = ActionPolls;
-        _failing[id] = ActionsFail;
+        var shutdown = type == "shutdown";
+        _pendingReads[id] = shutdown && ShutdownHangs ? int.MaxValue : ActionPolls;
+        _failing[id] = ActionsFail || (shutdown && ShutdownFails);
         return id;
     }
 
@@ -632,16 +649,8 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
             case "power_off":
                 droplet.Status = "off";
                 break;
-            case "password_reset":
-                break;
-            case "rebuild":
-                var image = root.GetProperty("image").GetString() ?? string.Empty;
-                if (!AllImages().Any(entry => (string?)entry["slug"] == image))
-                {
-                    return Error(HttpStatusCode.UnprocessableEntity, "unprocessable_entity");
-                }
-
-                droplet.Image = image;
+            case "shutdown":
+                droplet.Status = ShutdownFails || ShutdownHangs ? droplet.Status : "off";
                 break;
             case "resize":
                 var size = SizeTable.FirstOrDefault(entry => entry.Slug == root.GetProperty("size").GetString());
@@ -660,7 +669,7 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
                 return Error(HttpStatusCode.UnprocessableEntity, "unprocessable_entity");
         }
 
-        var action = ActionJson(NewAction());
+        var action = ActionJson(NewAction(root.GetProperty("type").GetString()));
         return Json(HttpStatusCode.Created, new Dictionary<string, object?> { ["action"] = action });
     }
 

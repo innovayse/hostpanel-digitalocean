@@ -46,6 +46,12 @@ internal sealed class FakeDroplet
     public bool Locked { get; set; }
 
     /// <summary>
+    /// Gets or sets how many more reads of the droplet it takes to turn from being created to active; zero leaves the
+    /// status as it is.
+    /// </summary>
+    public int ReadsUntilActive { get; set; }
+
+    /// <summary>
     /// Gets or sets the user data the droplet was created with, or <see langword="null"/>.
     /// </summary>
     public string? UserData { get; set; }

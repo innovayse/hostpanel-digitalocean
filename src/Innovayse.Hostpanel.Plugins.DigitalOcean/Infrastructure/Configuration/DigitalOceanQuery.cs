@@ -3,7 +3,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 /// <summary>
 /// The names and values of the query arguments the plugin sends.
 /// </summary>
-public static class DigitalOceanQuery
+internal static class DigitalOceanQuery
 {
     /// <summary>
     /// The page number.

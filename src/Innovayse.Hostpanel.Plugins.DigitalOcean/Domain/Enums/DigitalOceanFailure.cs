@@ -4,7 +4,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 /// The final answers of DigitalOcean that the plugin turns into an outcome instead of an exception. Every other answer
 /// (a rate limit, a server error, an unknown error id) leaves the result unknown and is thrown. The values start at 1.
 /// </summary>
-public enum DigitalOceanFailure
+internal enum DigitalOceanFailure
 {
     /// <summary>
     /// The platform has no such resource: it answered 404 with its <c>not_found</c> error id.

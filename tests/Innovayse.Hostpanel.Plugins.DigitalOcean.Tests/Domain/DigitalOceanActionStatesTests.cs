@@ -4,28 +4,32 @@ using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Domain;
 
 /// <summary>
-/// The action status words: only the three exact names are known, so a list, a number or another case never reads
-/// as a state.
+/// The action status words: only the three exact names are known, so a list, a number or another case is unknown.
 /// </summary>
 public sealed class DigitalOceanActionStatesTests
 {
     /// <summary>
-    /// Each of the three words DigitalOcean uses reads as its state.
+    /// Each of the three words DigitalOcean uses reads as its state. The test is a loop, not a theory, because the
+    /// state is internal to the plugin and a public test method cannot take it as a parameter.
     /// </summary>
-    /// <param name="word">The status word.</param>
-    /// <param name="expected">The state it reads as.</param>
-    [Theory]
-    [InlineData("in-progress", DigitalOceanActionState.InProgress)]
-    [InlineData("completed", DigitalOceanActionState.Completed)]
-    [InlineData("errored", DigitalOceanActionState.Errored)]
-    public void Parse_ExactWord_ReadsTheState(string word, DigitalOceanActionState expected)
+    [Fact]
+    public void Parse_ExactWord_ReadsTheState()
     {
-        Assert.Equal(expected, DigitalOceanActionStates.Parse(word));
+        (string Word, DigitalOceanActionState Expected)[] words =
+        [
+            ("in-progress", DigitalOceanActionState.InProgress),
+            ("completed", DigitalOceanActionState.Completed),
+            ("errored", DigitalOceanActionState.Errored),
+        ];
+
+        foreach (var (word, expected) in words)
+        {
+            Assert.Equal(expected, DigitalOceanActionStates.Parse(word));
+        }
     }
 
     /// <summary>
-    /// Anything that is not one exact word is unknown: another case, a comma list, a number, a blank and nothing
-    /// at all.
+    /// Anything that is not one exact word is unknown: another case, a comma list, a number, a blank or nothing.
     /// </summary>
     /// <param name="word">The status text.</param>
     [Theory]

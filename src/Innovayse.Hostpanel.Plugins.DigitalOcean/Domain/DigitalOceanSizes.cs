@@ -3,7 +3,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 /// <summary>
 /// Converts the sizes DigitalOcean reports, in megabytes and gigabytes, into bytes, the unit of the host.
 /// </summary>
-public static class DigitalOceanSizes
+internal static class DigitalOceanSizes
 {
     /// <summary>
     /// The number of bytes in one megabyte as the plugin counts them (1024 * 1024).

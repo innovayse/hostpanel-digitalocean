@@ -9,4 +9,4 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Dtos;
 /// <param name="Actions">The links to the actions a create started, or <see langword="null"/>.</param>
 internal sealed record DigitalOceanLinksWire(
     [property: JsonPropertyName("pages")] DigitalOceanPagesWire? Pages,
-    [property: JsonPropertyName("actions")] List<DigitalOceanActionLinkWire>? Actions);
+    [property: JsonPropertyName("actions")] IReadOnlyList<DigitalOceanActionLinkWire>? Actions);

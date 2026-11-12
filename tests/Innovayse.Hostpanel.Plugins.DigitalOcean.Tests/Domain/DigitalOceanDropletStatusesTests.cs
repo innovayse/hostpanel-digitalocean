@@ -4,29 +4,33 @@ using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Domain;
 
 /// <summary>
-/// The droplet status words: only the four exact names are known, so a list, a number or another case never reads
-/// as a status.
+/// The droplet status words: only the four exact names are known, so a list, a number or another case is unknown.
 /// </summary>
 public sealed class DigitalOceanDropletStatusesTests
 {
     /// <summary>
-    /// Each of the words DigitalOcean uses reads as its status.
+    /// Each of the words DigitalOcean uses reads as its status. The test is a loop, not a theory, because the status is
+    /// internal to the plugin and a public test method cannot take it as a parameter.
     /// </summary>
-    /// <param name="word">The status word.</param>
-    /// <param name="expected">The status it reads as.</param>
-    [Theory]
-    [InlineData("new", DigitalOceanDropletStatus.New)]
-    [InlineData("active", DigitalOceanDropletStatus.Active)]
-    [InlineData("off", DigitalOceanDropletStatus.Off)]
-    [InlineData("archive", DigitalOceanDropletStatus.Archive)]
-    public void Parse_ExactWord_ReadsTheStatus(string word, DigitalOceanDropletStatus expected)
+    [Fact]
+    public void Parse_ExactWord_ReadsTheStatus()
     {
-        Assert.Equal(expected, DigitalOceanDropletStatuses.Parse(word));
+        (string Word, DigitalOceanDropletStatus Expected)[] words =
+        [
+            ("new", DigitalOceanDropletStatus.New),
+            ("active", DigitalOceanDropletStatus.Active),
+            ("off", DigitalOceanDropletStatus.Off),
+            ("archive", DigitalOceanDropletStatus.Archive),
+        ];
+
+        foreach (var (word, expected) in words)
+        {
+            Assert.Equal(expected, DigitalOceanDropletStatuses.Parse(word));
+        }
     }
 
     /// <summary>
-    /// Anything that is not one exact word is unknown: another case, a comma list, a number, a blank and nothing
-    /// at all.
+    /// Anything that is not one exact word is unknown: another case, a comma list, a number, a blank or nothing.
     /// </summary>
     /// <param name="word">The status text.</param>
     [Theory]

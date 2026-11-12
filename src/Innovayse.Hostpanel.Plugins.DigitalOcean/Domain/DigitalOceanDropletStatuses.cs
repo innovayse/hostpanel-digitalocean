@@ -5,7 +5,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 /// <summary>
 /// Reads the droplet status words of DigitalOcean.
 /// </summary>
-public static class DigitalOceanDropletStatuses
+internal static class DigitalOceanDropletStatuses
 {
     /// <summary>
     /// The word for a droplet being created.

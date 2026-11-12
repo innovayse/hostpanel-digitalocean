@@ -6,7 +6,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 /// The paths of the DigitalOcean API below its version segment. A segment that holds a slug or a tag is built only from
 /// text that passed <see cref="Domain.DigitalOceanSlugs"/>, so it can never change the path.
 /// </summary>
-public static class DigitalOceanPaths
+internal static class DigitalOceanPaths
 {
     /// <summary>
     /// The version segment every path starts with.

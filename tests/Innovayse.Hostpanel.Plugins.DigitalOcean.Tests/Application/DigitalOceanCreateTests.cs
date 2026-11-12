@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Hostpanel.Sdk.Plugins.Enums;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Support;
@@ -62,8 +63,8 @@ public sealed class DigitalOceanCreateTests
     }
 
     /// <summary>
-    /// The root password the host chose reaches the droplet through its first boot configuration, as one quoted entry,
-    /// and appears nowhere in an address.
+    /// The root password the host chose reaches the droplet through its first boot configuration, as one quoted value
+    /// of the current <c>chpasswd</c> form, and appears nowhere in an address.
     /// </summary>
     [Fact]
     public async Task Create_Password_GoesToTheFirstBootConfigurationOnly()
@@ -71,7 +72,11 @@ public sealed class DigitalOceanCreateTests
         await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
 
         var droplet = Assert.Single(Harness.Cloud.Droplets.Values);
-        Assert.Contains("\"root:" + ProviderHarness.SamplePassword + "\"", droplet.UserData, StringComparison.Ordinal);
+        Assert.Contains(
+            "      password: \"" + ProviderHarness.SamplePassword + "\"\n",
+            droplet.UserData,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("list:", droplet.UserData, StringComparison.Ordinal);
         Assert.All(
             Harness.Cloud.Requests,
             request => Assert.DoesNotContain(
@@ -81,6 +86,18 @@ public sealed class DigitalOceanCreateTests
         Assert.All(
             Harness.Cloud.Requests.Where(request => !request.Path.EndsWith("/droplets", StringComparison.Ordinal)),
             request => Assert.DoesNotContain(ProviderHarness.SamplePassword, request.Body, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Without a key the password is how the client gets in, so SSH accepts it.
+    /// </summary>
+    [Fact]
+    public async Task Create_WithoutSshKey_AllowsPasswordLogin()
+    {
+        await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        var droplet = Assert.Single(Harness.Cloud.Droplets.Values);
+        Assert.Contains("ssh_pwauth: true\n", droplet.UserData, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -100,8 +117,8 @@ public sealed class DigitalOceanCreateTests
     }
 
     /// <summary>
-    /// DigitalOcean keeps no name unique, so a droplet with the same name that another service tagged, or that
-    /// carries no tag, is not the earlier attempt and does not stop the create.
+    /// DigitalOcean keeps no name unique, so a droplet with the same name that another service tagged, or that carries
+    /// no tag, is not the earlier attempt and does not stop the create.
     /// </summary>
     /// <param name="serviceId">The service tag of the other droplet, or <see langword="null"/> for none.</param>
     [Theory]
@@ -147,8 +164,7 @@ public sealed class DigitalOceanCreateTests
     }
 
     /// <summary>
-    /// A plan the platform does not offer, and one it no longer sells, are refused with PackageUnknown and nothing
-    /// is created.
+    /// A plan the platform does not offer or no longer sells is refused with PackageUnknown and nothing is created.
     /// </summary>
     /// <param name="plan">The size slug.</param>
     [Theory]
@@ -179,8 +195,7 @@ public sealed class DigitalOceanCreateTests
     }
 
     /// <summary>
-    /// An image the platform does not offer, and one it has retired, are refused with ImageUnknown and nothing
-    /// is created.
+    /// An image the platform does not offer or has retired is refused with ImageUnknown and nothing is created.
     /// </summary>
     /// <param name="image">The image slug.</param>
     [Theory]
@@ -257,6 +272,84 @@ public sealed class DigitalOceanCreateTests
     }
 
     /// <summary>
+    /// With a key, SSH accepts the key alone: password login is not switched on.
+    /// </summary>
+    [Fact]
+    public async Task Create_WithSshKey_DoesNotAllowPasswordLogin()
+    {
+        await Harness.Provider.CreateServerAsync(
+            ProviderHarness.Create(sshKey: "ssh-ed25519 AAAAC3Example user@example.test"),
+            CancellationToken.None);
+
+        var droplet = Assert.Single(Harness.Cloud.Droplets.Values);
+        Assert.Contains("ssh_pwauth: false\n", droplet.UserData, StringComparison.Ordinal);
+        Assert.DoesNotContain("ssh_pwauth: true", droplet.UserData, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The list of droplets is checked again on the client: a droplet that holds the name but carries the tag of
+    /// another service is not the earlier attempt, even when the platform ignored the tag filter.
+    /// </summary>
+    [Fact]
+    public async Task Create_ListIgnoresTheTagFilter_OnlyDropletsOfTheServiceCount()
+    {
+        var stranger = new Dictionary<string, object?>
+        {
+            ["id"] = 1,
+            ["name"] = "web-0142",
+            ["status"] = "active",
+            ["size_slug"] = "s-1vcpu-2gb",
+            ["tags"] = new[] { "hostpanel-service-7" },
+        };
+        Harness.Cloud.Override = request =>
+            request.Method == HttpMethod.Get && request.Path == "/v2/droplets"
+                ? FakeDigitalOcean.Json(
+                    HttpStatusCode.OK,
+                    new Dictionary<string, object?> { ["droplets"] = new[] { stranger } })
+                : null;
+
+        var result = await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Post, "droplets"));
+    }
+
+    /// <summary>
+    /// An earlier attempt whose droplet is still being created is not answered until the platform has finished, so the
+    /// answer holds the addresses.
+    /// </summary>
+    [Fact]
+    public async Task Create_EarlierAttemptStillBeingCreated_WaitsUntilItIsSettled()
+    {
+        var earlier = Harness.Cloud.AddDroplet("web-0142", "new", serviceId: 42);
+        earlier.ReadsUntilActive = 2;
+
+        var result = await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.AlreadyApplied, result.Outcome);
+        Assert.Equal("active", earlier.Status);
+        Assert.StartsWith("192.0.2.", result.Value?.IpAddress, StringComparison.Ordinal);
+        Assert.Equal(1, Harness.Clock.Pauses);
+        Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Post, "droplets"));
+    }
+
+    /// <summary>
+    /// An earlier attempt that never finishes being created throws at the overall deadline, so the host retries.
+    /// </summary>
+    [Fact]
+    public async Task Create_EarlierAttemptNeverSettles_ThrowsAtTheDeadline()
+    {
+        var earlier = Harness.Cloud.AddDroplet("web-0142", "new", serviceId: 42);
+        earlier.ReadsUntilActive = int.MaxValue;
+
+        var thrown = await Assert.ThrowsAsync<DigitalOceanApiException>(
+            () => Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None));
+
+        Assert.Equal(DigitalOceanApiFailureKind.Timeout, thrown.Kind);
+        Assert.Equal(DigitalOceanPolling.DeadlineSeconds / DigitalOceanPolling.IntervalSeconds, Harness.Clock.Pauses);
+    }
+
+    /// <summary>
     /// A key that is not one line of an OpenSSH key is refused before any request is sent.
     /// </summary>
     [Fact]
@@ -328,6 +421,6 @@ public sealed class DigitalOceanCreateTests
         await Assert.ThrowsAsync<DigitalOceanApiException>(
             () => Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None));
 
-        Assert.Equal(DigitalOceanPolling.MaxAttempts, Harness.Clock.Pauses);
+        Assert.Equal(DigitalOceanPolling.DeadlineSeconds / DigitalOceanPolling.IntervalSeconds, Harness.Clock.Pauses);
     }
 }

@@ -24,6 +24,19 @@ public sealed class DigitalOceanTagsTests
     {
         Assert.True(DigitalOceanSlugs.IsValid(DigitalOceanTags.ForService(int.MaxValue)));
         Assert.True(DigitalOceanSlugs.IsValid(DigitalOceanTags.Suspended));
+        Assert.True(DigitalOceanSlugs.IsValid(DigitalOceanTags.WasRunning));
+    }
+
+    /// <summary>
+    /// A droplet is waiting to be powered on again only when it carries the exact plan change mark.
+    /// </summary>
+    [Fact]
+    public void WasRunningBeforeChange_OnlyTheExactTag_Counts()
+    {
+        Assert.True(DigitalOceanTags.WasRunningBeforeChange(["a", "hostpanel-was-running"]));
+        Assert.False(DigitalOceanTags.WasRunningBeforeChange(["hostpanel-was-running-not"]));
+        Assert.False(DigitalOceanTags.WasRunningBeforeChange(["HOSTPANEL-WAS-RUNNING"]));
+        Assert.False(DigitalOceanTags.WasRunningBeforeChange([]));
     }
 
     /// <summary>

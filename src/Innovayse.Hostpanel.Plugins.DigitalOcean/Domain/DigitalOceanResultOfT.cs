@@ -6,7 +6,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 /// How DigitalOcean answered a call that returns a value: the value, or a clear, final refusal.
 /// </summary>
 /// <typeparam name="T">The kind of value a successful answer carries.</typeparam>
-public sealed class DigitalOceanResult<T>
+internal sealed class DigitalOceanResult<T>
     where T : class
 {
     /// <summary>

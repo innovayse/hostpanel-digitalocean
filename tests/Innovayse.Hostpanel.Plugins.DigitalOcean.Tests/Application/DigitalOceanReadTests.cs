@@ -9,8 +9,7 @@ using Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Support;
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Application;
 
 /// <summary>
-/// The reads: usage, the console that does not exist, the plan and image lists, the droplet listing and the
-/// connection test.
+/// The reads: usage, the absent console, the plan and image lists, the droplet listing and the connection test.
 /// </summary>
 public sealed class DigitalOceanReadTests
 {
@@ -30,8 +29,7 @@ public sealed class DigitalOceanReadTests
     }
 
     /// <summary>
-    /// The usage holds the power state and the memory and disk the size gives, and nothing the platform does
-    /// not report.
+    /// The usage has the power state and the memory and disk the size gives, and nothing the platform does not report.
     /// </summary>
     [Fact]
     public async Task Usage_RunningDroplet_ReportsTheStateAndTheLimits()
@@ -218,6 +216,7 @@ public sealed class DigitalOceanReadTests
         Assert.Equal(PanelConnectionOutcome.Connected, result.Outcome);
         Assert.Equal(2, result.AccountCount);
         Assert.Null(result.Version);
+        Assert.Equal("1", Assert.Single(Harness.Cloud.Requests).Query["per_page"]);
     }
 
     /// <summary>

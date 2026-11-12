@@ -4,12 +4,15 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 
 /// <summary>
 /// Builds the cloud-init configuration a droplet receives at its first boot. DigitalOcean cannot be told a root
-/// password when a droplet is created, so the plugin hands the password the host chose to the first boot, together
-/// with an optional SSH public key for the root user. Every value is checked and written as a quoted JSON string,
-/// which is also a valid YAML string, so a value with a line break or a quote can never add a line to the
-/// configuration. The result holds the password and is a secret.
+/// password when a droplet is created, so the plugin hands the password the host chose to the first boot, together with
+/// an optional SSH public key for the root user. Password login over SSH is switched on only when no key is given; with
+/// a key the password stays for the console and SSH accepts the key alone. Every value is checked and written as a
+/// quoted JSON string, which is also a valid YAML string, so a value with a line break or a quote can never add a line
+/// to the configuration. The result holds the password and is a secret. DigitalOcean keeps the user data with the
+/// droplet and serves it to the droplet's own processes through the metadata service for as long as the droplet lives,
+/// so anyone who can run a command inside the droplet can read the password.
 /// </summary>
-public static class DigitalOceanUserData
+internal static class DigitalOceanUserData
 {
     /// <summary>
     /// The most characters a public key may have.
@@ -22,10 +25,21 @@ public static class DigitalOceanUserData
     public const int MaxPasswordLength = 128;
 
     /// <summary>
-    /// The configuration up to the place the quoted <c>root:password</c> pair goes.
+    /// The first line of every configuration, which tells cloud-init what the text is.
+    /// </summary>
+    private const string Header = "#cloud-config\n";
+
+    /// <summary>
+    /// The start of the line that tells whether SSH accepts a password; the word <c>true</c> or <c>false</c> follows.
+    /// </summary>
+    private const string PasswordLoginPrefix = "ssh_pwauth: ";
+
+    /// <summary>
+    /// The configuration up to the place the quoted password goes, in the current <c>users</c> form of
+    /// <c>chpasswd</c>.
     /// </summary>
     private const string PasswordPrefix =
-        "#cloud-config\nssh_pwauth: true\nchpasswd:\n  expire: false\n  list:\n    - ";
+        "chpasswd:\n  expire: false\n  users:\n    - name: root\n      type: text\n      password: ";
 
     /// <summary>
     /// The configuration up to the place the quoted key goes.
@@ -38,14 +52,14 @@ public static class DigitalOceanUserData
     private const string LineEnd = "\n";
 
     /// <summary>
-    /// The user the password and the key belong to.
+    /// The YAML word that switches a setting on.
     /// </summary>
-    private const string RootUser = "root";
+    private const string On = "true";
 
     /// <summary>
-    /// The separator between the user and the password in a <c>chpasswd</c> entry.
+    /// The YAML word that switches a setting off.
     /// </summary>
-    private const string PairSeparator = ":";
+    private const string Off = "false";
 
     /// <summary>
     /// The words an OpenSSH public key type starts with.
@@ -98,7 +112,10 @@ public static class DigitalOceanUserData
     /// <returns>The cloud-init text.</returns>
     public static string Build(string password, string? sshPublicKey)
     {
-        var configuration = PasswordPrefix + JsonSerializer.Serialize(RootUser + PairSeparator + password) + LineEnd;
+        var passwordLogin = sshPublicKey is null ? On : Off;
+        var configuration = Header
+            + PasswordLoginPrefix + passwordLogin + LineEnd
+            + PasswordPrefix + JsonSerializer.Serialize(password) + LineEnd;
         return sshPublicKey is null
             ? configuration
             : configuration + KeyPrefix + JsonSerializer.Serialize(sshPublicKey) + LineEnd;

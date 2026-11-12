@@ -49,8 +49,6 @@ Enforced by `.editorconfig` (`csharp_prefer_braces = true:error`, `IDE0011` as a
   awaited call. No `async void`, no `.Result`, no `.Wait()`.
 - **No magic numbers or strings.** A limit, a header name, an endpoint path or a vendor error
   name is a documented `const`. Closed value sets are enums, not string literals.
-- **Money is integer minor units** inside the plugin. Conversion to the vendor's decimal text
-  happens in one place, in the Domain, with a test.
 - **Logging is structured.** `ILogger<T>`; message templates with named placeholders; never
   string interpolation; never a credential, a token, a password or a platform response body.
 - **Exceptions are for faults.** A vendor refusal becomes a typed exception carrying a short

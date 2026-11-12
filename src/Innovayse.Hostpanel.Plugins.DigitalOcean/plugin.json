@@ -4,7 +4,7 @@
   "name": "DigitalOcean",
   "version": "1.0.0",
   "author": "Innovayse",
-  "description": "Virtual servers on DigitalOcean: create, start, stop, reboot, suspend, unsuspend, terminate, rebuild, change plan, reset the root password, usage, plan and image lists and droplet listing.",
+  "description": "Virtual servers on DigitalOcean: create, start, stop, reboot, suspend, unsuspend, terminate, change plan, usage, plan and image lists and droplet listing.",
   "type": "Provisioning",
   "category": "Hosting / Provisioning",
   "color": "#0080ff",

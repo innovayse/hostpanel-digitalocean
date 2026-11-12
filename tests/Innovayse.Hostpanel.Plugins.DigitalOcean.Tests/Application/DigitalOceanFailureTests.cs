@@ -5,20 +5,20 @@ using Hostpanel.Sdk.Plugins.Provisioning;
 using Hostpanel.Sdk.Plugins.Results;
 using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Application;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Support;
 
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Application;
 
 /// <summary>
-/// What happens when the outcome is unknown: the operations throw so the host retries, a cancellation passes
-/// through, an invalid token is a refusal, and no secret is in what is thrown, returned or logged.
+/// What happens when the outcome is unknown: the operations throw so the host retries, a cancellation passes through,
+/// an invalid token is a refusal, and no secret is in what is thrown, returned or logged.
 /// </summary>
 public sealed class DigitalOceanFailureTests
 {
     /// <summary>
-    /// A message that echoes caller text; a plugin that read it could be made to refuse or to accept by choosing
-    /// a name.
+    /// A message that echoes caller text; a plugin that read it could be made to refuse or accept by choosing a name.
     /// </summary>
     private const string EchoedMessage = "droplet web-0142 already exists, image not found, droplet limit reached";
 
@@ -51,8 +51,8 @@ public sealed class DigitalOceanFailureTests
     }
 
     /// <summary>
-    /// Builds every operation that reads or changes a droplet, each as a call the test can run. The console is left
-    /// out: it is not supported and sends nothing.
+    /// Builds every operation that reads or changes a droplet, each as a call the test can run. The console, the
+    /// rebuild and the root password reset are left out: they are not supported and send nothing.
     /// </summary>
     /// <param name="droplet">The droplet.</param>
     /// <param name="ct">The token every call is given.</param>
@@ -78,14 +78,8 @@ public sealed class DigitalOceanFailureTests
             ("terminate", async () => Answer(await Harness.Provider.TerminateServerAsync(
                 new PanelTerminateContext(context.Server, context.Service, "cancelled"),
                 ct))),
-            ("rebuild", async () => Answer(await Harness.Provider.RebuildServerAsync(
-                new VirtualServerRebuildContext(context.Server, context.Service, "debian-12-x64", "x"),
-                ct))),
             ("change plan", async () => Answer(await Harness.Provider.ChangePlanAsync(
                 new PanelChangePackageContext(context.Server, context.Service, new PanelPackage("s-2vcpu-4gb")),
-                ct))),
-            ("reset password", async () => Answer(await Harness.Provider.ResetRootPasswordAsync(
-                new PanelChangePasswordContext(context.Server, context.Service, "x"),
                 ct))),
             ("usage", async () => Answer(await Harness.Provider.GetServerUsageAsync(context, ct))),
             ("plans", async () => Answer(await Harness.Provider.ListPlansAsync(catalogue, ct))),
@@ -101,19 +95,24 @@ public sealed class DigitalOceanFailureTests
 
     /// <summary>
     /// Transient and unknown answers leave the outcome unknown for every operation: each throws instead of answering,
-    /// and what it throws names neither the droplet, nor the token, nor the platform's text.
+    /// the exception says which kind of answer it was and carries the HTTP status, and what it throws names neither the
+    /// droplet, nor the token, nor the platform's text.
     /// </summary>
     /// <param name="status">The HTTP status.</param>
     /// <param name="id">The error id.</param>
+    /// <param name="kind">The kind the exception must carry.</param>
     [Theory]
-    [InlineData(HttpStatusCode.TooManyRequests, "too_many_requests")]
-    [InlineData(HttpStatusCode.InternalServerError, "server_error")]
-    [InlineData(HttpStatusCode.BadGateway, "bad_gateway")]
-    [InlineData(HttpStatusCode.ServiceUnavailable, "service_unavailable")]
-    [InlineData(HttpStatusCode.Conflict, "conflict")]
-    [InlineData(HttpStatusCode.BadRequest, "bad_request")]
-    [InlineData(HttpStatusCode.NotFound, "route_not_found")]
-    public async Task EveryOperation_TransientOrUnknownAnswer_Throws(HttpStatusCode status, string id)
+    [InlineData(HttpStatusCode.TooManyRequests, "too_many_requests", DigitalOceanApiFailureKind.RateLimited)]
+    [InlineData(HttpStatusCode.InternalServerError, "server_error", DigitalOceanApiFailureKind.ServerError)]
+    [InlineData(HttpStatusCode.BadGateway, "bad_gateway", DigitalOceanApiFailureKind.ServerError)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "service_unavailable", DigitalOceanApiFailureKind.ServerError)]
+    [InlineData(HttpStatusCode.Conflict, "conflict", DigitalOceanApiFailureKind.InvalidAnswer)]
+    [InlineData(HttpStatusCode.BadRequest, "bad_request", DigitalOceanApiFailureKind.InvalidAnswer)]
+    [InlineData(HttpStatusCode.NotFound, "route_not_found", DigitalOceanApiFailureKind.InvalidAnswer)]
+    public async Task EveryOperation_TransientOrUnknownAnswer_Throws(
+        HttpStatusCode status,
+        string id,
+        DigitalOceanApiFailureKind kind)
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142");
         Harness.Cloud.Override = _ => FakeDigitalOcean.Error(status, id, EchoedMessage);
@@ -121,6 +120,8 @@ public sealed class DigitalOceanFailureTests
         foreach (var (name, call) in Operations(droplet, CancellationToken.None))
         {
             var thrown = await Assert.ThrowsAsync<DigitalOceanApiException>(() => call());
+            Assert.Equal(kind, thrown.Kind);
+            Assert.Equal((int)status, thrown.HttpStatus);
             Assert.DoesNotContain("web-0142", thrown.Message, StringComparison.Ordinal);
             Assert.DoesNotContain(FakeDigitalOcean.Token, thrown.Message, StringComparison.Ordinal);
             Assert.DoesNotContain("limit", thrown.Message, StringComparison.Ordinal);
@@ -148,10 +149,6 @@ public sealed class DigitalOceanFailureTests
         await Assert.ThrowsAsync<DigitalOceanApiException>(
             () => Harness.Provider.RebootServerAsync(context, CancellationToken.None));
         await Assert.ThrowsAsync<DigitalOceanApiException>(
-            () => Harness.Provider.ResetRootPasswordAsync(
-                new PanelChangePasswordContext(context.Server, context.Service, "x"),
-                CancellationToken.None));
-        await Assert.ThrowsAsync<DigitalOceanApiException>(
             () => Harness.Provider.SuspendServerAsync(
                 new PanelSuspendContext(context.Server, context.Service, "overdue"),
                 CancellationToken.None));
@@ -159,8 +156,7 @@ public sealed class DigitalOceanFailureTests
     }
 
     /// <summary>
-    /// A message that echoes what the caller sent is never read: whatever a refused create says, the reason is
-    /// the same.
+    /// A message that echoes what a caller sent is never read: whatever a refused create says, the reason is the same.
     /// </summary>
     /// <param name="message">The message of the refusal.</param>
     [Theory]
@@ -240,18 +236,26 @@ public sealed class DigitalOceanFailureTests
     }
 
     /// <summary>
-    /// A server record that cannot be called, because it has no SSL or no token, is refused with AccessDenied and
-    /// nothing is sent.
+    /// A server record that cannot be called, because it has no SSL, no token, or names a host or a port other than
+    /// DigitalOcean's, is refused with AccessDenied and nothing is sent.
     /// </summary>
     /// <param name="useSsl">The SSL setting of the record.</param>
     /// <param name="token">The token of the record, or <see langword="null"/> for none.</param>
+    /// <param name="host">The host name of the record.</param>
+    /// <param name="port">The port of the record, or <see langword="null"/> for none.</param>
     [Theory]
-    [InlineData(false, FakeDigitalOcean.Token)]
-    [InlineData(true, null)]
-    [InlineData(true, "two words")]
-    public async Task EveryOperation_UnusableServerRecord_IsRefusedWithoutARequest(bool useSsl, string? token)
+    [InlineData(false, FakeDigitalOcean.Token, ProviderHarness.Host, null)]
+    [InlineData(true, null, ProviderHarness.Host, null)]
+    [InlineData(true, "two words", ProviderHarness.Host, null)]
+    [InlineData(true, FakeDigitalOcean.Token, "api.digitalocean.example.test", null)]
+    [InlineData(true, FakeDigitalOcean.Token, ProviderHarness.Host, 8443)]
+    public async Task EveryOperation_UnusableServerRecord_IsRefusedWithoutARequest(
+        bool useSsl,
+        string? token,
+        string host,
+        int? port)
     {
-        var server = ProviderHarness.Server(token, useSsl);
+        var server = ProviderHarness.Server(token, useSsl, host, port);
         var context = new PanelAccountContext(server, ProviderHarness.Service("3042"));
 
         var start = await Harness.Provider.StartServerAsync(context, CancellationToken.None);
@@ -278,9 +282,7 @@ public sealed class DigitalOceanFailureTests
         var droplet = Harness.Cloud.AddDroplet("web-0142");
         var context = ProviderHarness.On(droplet);
         await Harness.Provider.CreateServerAsync(ProviderHarness.Create(name: "web-0999"), CancellationToken.None);
-        await Harness.Provider.ResetRootPasswordAsync(
-            new PanelChangePasswordContext(context.Server, context.Service, ProviderHarness.SamplePassword),
-            CancellationToken.None);
+        await Harness.Provider.RebootServerAsync(context, CancellationToken.None);
         await Harness.Provider.StopServerAsync(
             new PanelAccountContext(ProviderHarness.Server("wrong-token"), context.Service),
             CancellationToken.None);
@@ -330,17 +332,11 @@ public sealed class DigitalOceanFailureTests
     [Fact]
     public async Task Results_PrintWithoutSecrets()
     {
-        var droplet = Harness.Cloud.AddDroplet("web-0142");
-        var context = ProviderHarness.On(droplet);
         var created = await Harness.Provider.CreateServerAsync(
             ProviderHarness.Create(name: "web-0999"),
             CancellationToken.None);
-        var reset = await Harness.Provider.ResetRootPasswordAsync(
-            new PanelChangePasswordContext(context.Server, context.Service, ProviderHarness.SamplePassword),
-            CancellationToken.None);
 
         VirtualServerContract.AssertHidesSecrets(created, ProviderHarness.SamplePassword, FakeDigitalOcean.Token);
-        VirtualServerContract.AssertHidesSecrets(reset, ProviderHarness.SamplePassword, FakeDigitalOcean.Token);
         VirtualServerContract.AssertHidesSecrets(
             ProviderHarness.Create(),
             ProviderHarness.SamplePassword,

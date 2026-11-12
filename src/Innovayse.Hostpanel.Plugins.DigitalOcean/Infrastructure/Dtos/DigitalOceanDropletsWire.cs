@@ -9,6 +9,6 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Dtos;
 /// <param name="Links">The links, which say whether a next page exists, or <see langword="null"/>.</param>
 /// <param name="Meta">The meta block, or <see langword="null"/>.</param>
 internal sealed record DigitalOceanDropletsWire(
-    [property: JsonPropertyName("droplets")] List<DigitalOceanDropletWire>? Droplets,
+    [property: JsonPropertyName("droplets")] IReadOnlyList<DigitalOceanDropletWire>? Droplets,
     [property: JsonPropertyName("links")] DigitalOceanLinksWire? Links,
     [property: JsonPropertyName("meta")] DigitalOceanMetaWire? Meta);

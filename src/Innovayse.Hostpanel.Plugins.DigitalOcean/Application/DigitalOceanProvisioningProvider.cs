@@ -22,9 +22,12 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Application;
 /// <remarks>
 /// DigitalOcean bills a droplet by the hour until it is deleted, so a terminate deletes the droplet for good. Every
 /// change that starts an action waits for the action for about three minutes and throws when it has not ended, so the
-/// host retries. An answer that is not a clear, final refusal (a rate limit, a server error, a droplet in the middle
-/// of another change) is thrown too. The platform's own sentences are never read, returned or logged. DigitalOcean
-/// offers no console session over its API, so a console is not supported.
+/// host retries. An answer that is not a clear, final refusal (a rate limit, a server error, a droplet in the middle of
+/// another change) is thrown too. The platform's own sentences are never read, returned or logged. DigitalOcean offers
+/// no console session over its API, so a console is not supported. It cannot apply a chosen password to a droplet that
+/// exists either: the rebuild action takes no first boot configuration and the password reset action mails a password
+/// nobody can read back. A rebuild and a root password reset answer <c>NotSupported</c> for a droplet that exists and
+/// change nothing, so the host never believes a password was set that was not.
 /// </remarks>
 public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase, IVirtualServerListPlugin
 {
@@ -49,7 +52,7 @@ public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase,
     private readonly DigitalOceanPowerOperations _power;
 
     /// <summary>
-    /// Create, terminate, rebuild, change plan and password reset.
+    /// Create, terminate and change plan.
     /// </summary>
     private readonly DigitalOceanLifecycleOperations _lifecycle;
 
@@ -153,7 +156,7 @@ public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase,
         return OnAccountAsync(
             context.Server,
             Denied<VirtualServerRootPassword>(),
-            api => _lifecycle.RebuildAsync(api, context, ct));
+            api => _lifecycle.PasswordNotSupportedAsync(api, context.Service, ct));
     }
 
     /// <inheritdoc/>
@@ -170,7 +173,7 @@ public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase,
         return OnAccountAsync(
             context.Server,
             Denied<VirtualServerRootPassword>(),
-            api => _lifecycle.ResetRootPasswordAsync(api, context, ct));
+            api => _lifecycle.PasswordNotSupportedAsync(api, context.Service, ct));
     }
 
     /// <inheritdoc/>
@@ -260,8 +263,7 @@ public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase,
     /// <typeparam name="TResult">The kind of answer the operation gives.</typeparam>
     /// <param name="server">The server record the host saved.</param>
     /// <param name="unusable">
-    /// The answer when the record cannot be called: no token, no SSL, an unusable host name or port. Nothing is
-    /// sent then.
+    /// The answer when the record cannot be called: no token, no SSL, an unusable host name or port. Nothing is sent.
     /// </param>
     /// <param name="run">The operation.</param>
     /// <returns>The answer of the operation, or <paramref name="unusable"/>.</returns>

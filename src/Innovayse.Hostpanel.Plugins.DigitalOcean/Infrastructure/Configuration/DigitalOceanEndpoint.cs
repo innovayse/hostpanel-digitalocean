@@ -5,16 +5,36 @@ using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 
 /// <summary>
-/// Where one DigitalOcean API answers and the account token the plugin signs its requests with. The token goes only in
-/// the authorization header, never in an address, and never appears in <see cref="ToString"/>. The plugin sends a token
-/// over HTTPS only: a server saved without SSL gets no endpoint, so the token can never travel in clear text.
+/// Where the DigitalOcean API answers and the account token the plugin signs its requests with. The address is fixed to
+/// <see cref="DigitalOceanConnectionDefaults.Host"/> on <see cref="DigitalOceanConnectionDefaults.Port"/>: a server
+/// record that names any other host or port gets no endpoint, so the token is never sent anywhere else. The token goes
+/// only in the authorization header, never in an address, and never appears in <see cref="ToString"/>. The plugin sends
+/// a token over HTTPS only: a server saved without SSL gets no endpoint, so the token can never travel in clear text.
 /// </summary>
-public sealed class DigitalOceanEndpoint
+internal sealed class DigitalOceanEndpoint
 {
     /// <summary>
     /// The scheme of the authorization header.
     /// </summary>
     private const string BearerScheme = "Bearer";
+
+    /// <summary>
+    /// The separator between two query arguments.
+    /// </summary>
+    private const string ArgumentSeparator = "&";
+
+    /// <summary>
+    /// The separator between the name and the value of a query argument.
+    /// </summary>
+    private const string ValueSeparator = "=";
+
+    /// <summary>
+    /// The address of the API, which is the same for every account.
+    /// </summary>
+    private static readonly Uri ApiAddress = new UriBuilder(
+        Uri.UriSchemeHttps,
+        DigitalOceanConnectionDefaults.Host,
+        DigitalOceanConnectionDefaults.Port).Uri;
 
     /// <summary>
     /// The token, kept private so only the header builder can read it.
@@ -24,18 +44,16 @@ public sealed class DigitalOceanEndpoint
     /// <summary>
     /// Initializes the endpoint.
     /// </summary>
-    /// <param name="baseAddress">The address of the API, ending at its root.</param>
     /// <param name="token">The account token.</param>
-    private DigitalOceanEndpoint(Uri baseAddress, string token)
+    private DigitalOceanEndpoint(string token)
     {
-        BaseAddress = baseAddress;
         _token = token;
     }
 
     /// <summary>
     /// Gets the address of the API, ending at its root.
     /// </summary>
-    public Uri BaseAddress { get; }
+    public Uri BaseAddress => ApiAddress;
 
     /// <summary>
     /// Builds the endpoint of a server the host saved.
@@ -44,8 +62,8 @@ public sealed class DigitalOceanEndpoint
     /// The server: host name, optional port, the SSL setting and the API token that holds the account token.
     /// </param>
     /// <returns>
-    /// The endpoint, or <see langword="null"/> when there is no token, the token holds a space or a control
-    /// character, the server is not saved with SSL, or the host name or the port cannot be used.
+    /// The endpoint, or <see langword="null"/> when there is no token, the token holds a space or a control character,
+    /// the server is not saved with SSL, or the host name or the port is not that of DigitalOcean.
     /// </returns>
     public static DigitalOceanEndpoint? TryCreate(PanelServerConnection server)
     {
@@ -54,19 +72,17 @@ public sealed class DigitalOceanEndpoint
             return null;
         }
 
-        if (string.IsNullOrWhiteSpace(server.Hostname) || Uri.CheckHostName(server.Hostname) == UriHostNameType.Unknown)
+        if (!string.Equals(server.Hostname, DigitalOceanConnectionDefaults.Host, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
 
-        var port = server.Port ?? DigitalOceanConnectionDefaults.Port;
-        if (port is < DigitalOceanConnectionDefaults.MinPort or > DigitalOceanConnectionDefaults.MaxPort)
+        if ((server.Port ?? DigitalOceanConnectionDefaults.Port) != DigitalOceanConnectionDefaults.Port)
         {
             return null;
         }
 
-        var baseAddress = new UriBuilder(Uri.UriSchemeHttps, server.Hostname, port).Uri;
-        return new DigitalOceanEndpoint(baseAddress, server.ApiToken);
+        return new DigitalOceanEndpoint(server.ApiToken);
     }
 
     /// <summary>
@@ -78,8 +94,8 @@ public sealed class DigitalOceanEndpoint
     public Uri Resolve(string path, IEnumerable<KeyValuePair<string, string>> query)
     {
         var text = string.Join(
-            "&",
-            query.Select(pair => Uri.EscapeDataString(pair.Key) + "=" + Uri.EscapeDataString(pair.Value)));
+            ArgumentSeparator,
+            query.Select(pair => Uri.EscapeDataString(pair.Key) + ValueSeparator + Uri.EscapeDataString(pair.Value)));
         return new UriBuilder(BaseAddress) { Path = $"/{DigitalOceanPaths.Version}/{path}", Query = text }.Uri;
     }
 

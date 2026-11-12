@@ -22,6 +22,5 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Innovayse.Hostpanel.Plugins.DigitalOcean\Innovayse.Hostpanel.Plugins.DigitalOcean.csproj" />
-    <!-- plugin.json is copied to the test output by the project reference above: the manifest tests read that copy. -->
   </ItemGroup>
 </Project>

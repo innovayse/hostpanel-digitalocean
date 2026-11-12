@@ -4,21 +4,37 @@ using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Domain;
 
 /// <summary>
-/// The first boot configuration: the password and the key reach it as quoted values and can never add a line.
+/// The first boot configuration: the password and the key reach it as quoted values and can never add a line, the
+/// password goes in the current <c>chpasswd</c> form, and SSH accepts a password only when there is no key.
 /// </summary>
 public sealed class DigitalOceanUserDataTests
 {
     /// <summary>
-    /// The password is written as one quoted <c>root:password</c> entry.
+    /// The password is written as one quoted value of a root entry in the current <c>users</c> form of
+    /// <c>chpasswd</c>, not in the deprecated <c>list</c> form.
     /// </summary>
     [Fact]
-    public void Build_Password_IsOneQuotedEntry()
+    public void Build_Password_IsOneQuotedValueOfTheRootEntry()
     {
         var text = DigitalOceanUserData.Build("Sample-pass-9154", null);
-        Assert.StartsWith("#cloud-config\n", text, StringComparison.Ordinal);
-        Assert.Contains("ssh_pwauth: true\n", text, StringComparison.Ordinal);
-        Assert.Contains("    - \"root:Sample-pass-9154\"\n", text, StringComparison.Ordinal);
+        Assert.Equal(
+            "#cloud-config\nssh_pwauth: true\nchpasswd:\n  expire: false\n  users:\n    - name: root\n"
+            + "      type: text\n      password: \"Sample-pass-9154\"\n",
+            text);
+        Assert.DoesNotContain("list:", text, StringComparison.Ordinal);
         Assert.DoesNotContain("ssh_authorized_keys", text, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// With a key, SSH does not accept a password: the setting is off, never on, and the key still reaches root.
+    /// </summary>
+    [Fact]
+    public void Build_Key_DoesNotEnablePasswordLogin()
+    {
+        var text = DigitalOceanUserData.Build("Sample-pass-9154", "ssh-ed25519 AAAAC3Example user@example.test");
+        Assert.Contains("ssh_pwauth: false\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("ssh_pwauth: true", text, StringComparison.Ordinal);
+        Assert.Contains("password: \"Sample-pass-9154\"\n", text, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -41,8 +57,9 @@ public sealed class DigitalOceanUserDataTests
     {
         const string password = "a\"b:c\\d";
         var text = DigitalOceanUserData.Build(password, null);
-        var entry = text.Split('\n').Single(line => line.StartsWith("    - ", StringComparison.Ordinal));
-        Assert.Equal("root:" + password, JsonSerializer.Deserialize<string>(entry["    - ".Length..]));
+        const string prefix = "      password: ";
+        var entry = text.Split('\n').Single(line => line.StartsWith(prefix, StringComparison.Ordinal));
+        Assert.Equal(password, JsonSerializer.Deserialize<string>(entry[prefix.Length..]));
     }
 
     /// <summary>

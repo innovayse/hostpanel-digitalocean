@@ -180,6 +180,7 @@ public sealed class DigitalOceanApiClientTests
         var request = Cloud.Requests.Single();
         Assert.Equal("https", request.Scheme);
         Assert.Equal(ProviderHarness.Host, request.Host);
+        Assert.Equal(443, request.Port);
         Assert.Equal($"/v2/droplets/{droplet.Id}", request.Path);
         Assert.Equal("Bearer " + FakeDigitalOcean.Token, request.Authorization);
         var everywhereElse = request.RawQuery + request.Path + request.Body;
@@ -213,6 +214,68 @@ public sealed class DigitalOceanApiClientTests
         var result = await Client().DeleteDropletAsync(31337, CancellationToken.None);
 
         Assert.Equal(DigitalOceanFailure.NotFound, result.Failure);
+    }
+
+    /// <summary>
+    /// A delete the platform answers with anything but HTTP 204 is not the answer of a delete, so it is thrown and the
+    /// droplet is not called gone.
+    /// </summary>
+    [Fact]
+    public async Task DeleteDroplet_AnsweredOtherThan204_Throws()
+    {
+        Cloud.Override = _ => FakeDigitalOcean.Json(HttpStatusCode.OK, new Dictionary<string, object?>());
+
+        var thrown = await Assert.ThrowsAsync<DigitalOceanApiException>(
+            () => Client().DeleteDropletAsync(1, CancellationToken.None));
+
+        Assert.Equal(DigitalOceanApiFailureKind.InvalidAnswer, thrown.Kind);
+        Assert.Equal(200, thrown.HttpStatus);
+    }
+
+    /// <summary>
+    /// Taking a tag off, which carries no body either, needs exactly HTTP 204 too.
+    /// </summary>
+    [Fact]
+    public async Task RemoveTag_AnsweredOtherThan204_Throws()
+    {
+        Cloud.Override = _ => new HttpResponseMessage(HttpStatusCode.Accepted);
+
+        await Assert.ThrowsAsync<DigitalOceanApiException>(
+            () => Client().RemoveTagAsync(1, "hostpanel-suspended", CancellationToken.None));
+    }
+
+    /// <summary>
+    /// The droplets of a service are asked for by the tag of the service, and only those whose own tags name the
+    /// service are handed on.
+    /// </summary>
+    [Fact]
+    public async Task ListServiceDroplets_SendsTheTagAndKeepsTheDropletsOfTheService()
+    {
+        Cloud.AddDroplet("web-0142", serviceId: 42);
+        Cloud.AddDroplet("web-0143", serviceId: 42);
+        Cloud.AddDroplet("web-0900", serviceId: 7);
+
+        var result = await Client().ListServiceDropletsAsync(42, CancellationToken.None);
+
+        Assert.Equal(["web-0142", "web-0143"], result.Value.Select(droplet => droplet.Name).ToArray());
+        Assert.Equal("hostpanel-service-42", Assert.Single(Cloud.Requests).Query["tag_name"]);
+    }
+
+    /// <summary>
+    /// A page of droplets is asked for with the page size the caller names.
+    /// </summary>
+    [Fact]
+    public async Task ListDroplets_SendsThePageSizeOfTheCaller()
+    {
+        Cloud.AddDroplet("web-0142");
+        Cloud.AddDroplet("web-0143");
+
+        var result = await Client().ListDropletsAsync(2, 1, CancellationToken.None);
+
+        var request = Assert.Single(Cloud.Requests);
+        Assert.Equal(("2", "1"), (request.Query["page"], request.Query["per_page"]));
+        Assert.Equal("web-0143", Assert.Single(result.Value.Items).Name);
+        Assert.Equal(2, result.Value.Total);
     }
 
     /// <summary>
@@ -257,8 +320,7 @@ public sealed class DigitalOceanApiClientTests
     }
 
     /// <summary>
-    /// A list that spans several pages is read to its end, one page at a time, for as long as the platform links a
-    /// next page.
+    /// A list that spans several pages is read to its end, one page at a time, while the platform links a next page.
     /// </summary>
     [Fact]
     public async Task ListImages_ManyPages_AreReadToTheEnd()
@@ -283,8 +345,10 @@ public sealed class DigitalOceanApiClientTests
     {
         Cloud.Override = request => ImagePage(int.Parse(request.Query["page"], CultureInfo.InvariantCulture), true);
 
-        await Assert.ThrowsAsync<DigitalOceanApiException>(() => Client().ListImagesAsync(CancellationToken.None));
+        var thrown = await Assert.ThrowsAsync<DigitalOceanApiException>(
+            () => Client().ListImagesAsync(CancellationToken.None));
 
+        Assert.Equal(DigitalOceanApiFailureKind.InvalidAnswer, thrown.Kind);
         Assert.Equal(DigitalOceanPaging.MaxPages, Cloud.Requests.Count);
     }
 
@@ -305,9 +369,91 @@ public sealed class DigitalOceanApiClientTests
 
         var thrown = await GetDropletThrows();
 
+        Assert.Equal(DigitalOceanApiFailureKind.InvalidAnswer, thrown.Kind);
+        Assert.Equal(200, thrown.HttpStatus);
         Assert.DoesNotContain("maintenance", thrown.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(FakeDigitalOcean.Token, thrown.Message, StringComparison.Ordinal);
         Assert.All(Log.Lines, line => Assert.DoesNotContain(FakeDigitalOcean.Token, line, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A member is read by exactly the name the platform documents: an <c>ID</c> in capitals is not the <c>id</c> the
+    /// plugin asks for, and neither is a number written as text, so the answer is thrown instead of read leniently.
+    /// </summary>
+    /// <param name="body">The body of a 200 answer.</param>
+    [Theory]
+    [InlineData("{\"droplet\":{\"ID\":1,\"name\":\"x\",\"status\":\"active\",\"size_slug\":\"s-1vcpu-1gb\"}}")]
+    [InlineData("{\"DROPLET\":{\"id\":1,\"name\":\"x\",\"status\":\"active\",\"size_slug\":\"s-1vcpu-1gb\"}}")]
+    [InlineData("{\"droplet\":{\"id\":\"1\",\"name\":\"x\",\"status\":\"active\",\"size_slug\":\"s-1vcpu-1gb\"}}")]
+    public async Task GetDroplet_MemberInAnotherLetterCaseOrType_IsNotRead(string body)
+    {
+        Cloud.Override = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+
+        var thrown = await GetDropletThrows();
+
+        Assert.Equal(DigitalOceanApiFailureKind.InvalidAnswer, thrown.Kind);
+    }
+
+    /// <summary>
+    /// An answer to a request that was redirected to another host, or down to plain HTTP, is thrown: it did not come
+    /// from DigitalOcean, whatever it says.
+    /// </summary>
+    /// <param name="address">The address the request was finally answered from.</param>
+    [Theory]
+    [InlineData("https://redirected.example.test/v2/droplets/1")]
+    [InlineData("http://api.digitalocean.com/v2/droplets/1")]
+    [InlineData("https://api.digitalocean.com:8443/v2/droplets/1")]
+    public async Task Answer_FromAnotherAddress_Throws(string address)
+    {
+        var droplet = Cloud.AddDroplet("web-0142");
+        Cloud.Override = _ =>
+        {
+            var answer = FakeDigitalOcean.Json(
+                HttpStatusCode.OK,
+                new Dictionary<string, object?> { ["droplet"] = new Dictionary<string, object?>() });
+            answer.RequestMessage = new HttpRequestMessage(HttpMethod.Get, address);
+            return answer;
+        };
+
+        var thrown = await Assert.ThrowsAsync<DigitalOceanApiException>(
+            () => Client().GetDropletAsync(droplet.Id, CancellationToken.None));
+
+        Assert.Equal(DigitalOceanApiFailureKind.InvalidAnswer, thrown.Kind);
+        Assert.Equal(
+            "DigitalOcean get droplet failed with HTTP 200: the answer came from another address.",
+            thrown.Message);
+    }
+
+    /// <summary>
+    /// The same address written in other letter case, or with the port spelled out, is still DigitalOcean.
+    /// </summary>
+    [Fact]
+    public async Task Answer_FromTheSameAddressWrittenDifferently_IsRead()
+    {
+        var droplet = Cloud.AddDroplet("web-0142");
+        Cloud.Override = request =>
+        {
+            var answer = FakeDigitalOcean.Json(
+                HttpStatusCode.OK,
+                new Dictionary<string, object?>
+                {
+                    ["droplet"] = new Dictionary<string, object?>
+                    {
+                        ["id"] = droplet.Id,
+                        ["name"] = "web-0142",
+                        ["status"] = "active",
+                        ["size_slug"] = "s-1vcpu-2gb",
+                    },
+                });
+            answer.RequestMessage = new HttpRequestMessage(
+                HttpMethod.Get,
+                $"https://API.DigitalOcean.com:443/v2/droplets/{droplet.Id}");
+            return answer;
+        };
+
+        var result = await Client().GetDropletAsync(droplet.Id, CancellationToken.None);
+
+        Assert.Equal("web-0142", result.Value.Name);
     }
 
     /// <summary>
@@ -324,6 +470,8 @@ public sealed class DigitalOceanApiClientTests
         Assert.Equal(
             "DigitalOcean get droplet failed with HTTP 429: unexpected answer (too_many_requests).",
             plain.Message);
+        Assert.Equal(DigitalOceanApiFailureKind.RateLimited, plain.Kind);
+        Assert.Equal(429, plain.HttpStatus);
         Assert.Equal("DigitalOcean get droplet failed with HTTP 429: unexpected answer.", odd.Message);
     }
 
@@ -374,21 +522,46 @@ public sealed class DigitalOceanApiClientTests
         var thrown = await PowerOffThrows(droplet);
 
         Assert.Equal("DigitalOcean get action: the action failed.", thrown.Message);
+        Assert.Equal(DigitalOceanApiFailureKind.ActionFailed, thrown.Kind);
+        Assert.Null(thrown.HttpStatus);
     }
 
     /// <summary>
-    /// An action that is still running after the last read is thrown, after exactly the allowed number of pauses.
+    /// An action that is still running when the overall deadline on the injected clock has passed is thrown, after
+    /// exactly the pauses the deadline allows.
     /// </summary>
     [Fact]
-    public async Task PowerOff_ActionNeverEnds_ThrowsAfterTheBound()
+    public async Task Reboot_ActionNeverEnds_ThrowsAtTheDeadline()
     {
         var droplet = Cloud.AddDroplet("web-0142");
         Cloud.ActionPolls = int.MaxValue;
 
+        var thrown = await Assert.ThrowsAsync<DigitalOceanApiException>(
+            () => Client().RebootAsync(droplet.Id, CancellationToken.None));
+
+        Assert.Equal("DigitalOcean get action: the wait did not end in time.", thrown.Message);
+        Assert.Equal(DigitalOceanApiFailureKind.Timeout, thrown.Kind);
+        Assert.Equal(DigitalOceanPolling.DeadlineSeconds / DigitalOceanPolling.IntervalSeconds, Clock.Pauses);
+        Assert.Equal(ProviderHarness.Now + DigitalOceanPolling.Deadline, Clock.GetUtcNow());
+    }
+
+    /// <summary>
+    /// A power off whose shutdown never ends gives up on it at its own, shorter deadline, cuts the power, and throws
+    /// only when that does not end either.
+    /// </summary>
+    [Fact]
+    public async Task PowerOff_NeitherActionEnds_ThrowsAfterBothDeadlines()
+    {
+        var droplet = Cloud.AddDroplet("web-0142");
+        Cloud.ActionPolls = int.MaxValue;
+        Cloud.ShutdownHangs = true;
+
         var thrown = await PowerOffThrows(droplet);
 
-        Assert.Equal("DigitalOcean get action: the action did not finish in time.", thrown.Message);
-        Assert.Equal(DigitalOceanPolling.MaxAttempts, Clock.Pauses);
+        Assert.Equal(DigitalOceanApiFailureKind.Timeout, thrown.Kind);
+        Assert.Equal(["shutdown", "power_off"], Cloud.ActionTypesPosted(droplet.Id));
+        var allowed = DigitalOceanPolling.ShutdownSeconds + DigitalOceanPolling.DeadlineSeconds;
+        Assert.Equal(allowed / DigitalOceanPolling.IntervalSeconds, Clock.Pauses);
     }
 
     /// <summary>
@@ -536,11 +709,11 @@ public sealed class DigitalOceanApiClientTests
         Assert.Equal(
             "DigitalOcean get droplet failed with HTTP 200: the answer is larger than the plugin reads.",
             thrown.Message);
+        Assert.Equal(DigitalOceanApiFailureKind.TooLarge, thrown.Kind);
     }
 
     /// <summary>
-    /// An answer that does not say how long it is, and turns out to be larger than the limit, is cut off while it
-    /// is read.
+    /// An answer that does not say how long it is, and proves larger than the limit, is cut off while it is read.
     /// </summary>
     [Fact]
     public async Task Answer_OfUnknownLengthLargerThanTheLimit_Throws()
@@ -581,6 +754,7 @@ public sealed class DigitalOceanApiClientTests
             () => Client(limits: limits, handler: new StallingPlatform()).GetDropletAsync(1, CancellationToken.None));
 
         Assert.Equal("DigitalOcean get droplet: the platform did not answer in time.", thrown.Message);
+        Assert.Equal(DigitalOceanApiFailureKind.Timeout, thrown.Kind);
     }
 
     /// <summary>

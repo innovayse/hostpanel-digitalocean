@@ -4,7 +4,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 /// The status DigitalOcean reports for a droplet. The values start at 1; a status the plugin does not know is
 /// <see cref="Unknown"/>.
 /// </summary>
-public enum DigitalOceanDropletStatus
+internal enum DigitalOceanDropletStatus
 {
     /// <summary>
     /// The droplet is being created.

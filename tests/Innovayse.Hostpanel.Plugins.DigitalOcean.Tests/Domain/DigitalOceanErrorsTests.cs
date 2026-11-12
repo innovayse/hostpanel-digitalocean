@@ -7,24 +7,28 @@ using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Domain;
 
 /// <summary>
-/// What an error answer means: the status and the error id decide, nothing else, and everything unclear is
-/// not classified.
+/// What an error answer means: the status and the error id decide and nothing else; an unclear one is not classified.
 /// </summary>
 public sealed class DigitalOceanErrorsTests
 {
     /// <summary>
-    /// The pairs of status and error id that are clear, final refusals are classified.
+    /// The pairs of status and error id that are clear, final refusals are classified. The test is a loop, not a
+    /// theory, because the failure is internal to the plugin and a public test method cannot take it as a parameter.
     /// </summary>
-    /// <param name="status">The HTTP status.</param>
-    /// <param name="id">The error id.</param>
-    /// <param name="expected">The failure.</param>
-    [Theory]
-    [InlineData(HttpStatusCode.NotFound, "not_found", DigitalOceanFailure.NotFound)]
-    [InlineData(HttpStatusCode.Unauthorized, "unauthorized", DigitalOceanFailure.AccessDenied)]
-    [InlineData(HttpStatusCode.Forbidden, "forbidden", DigitalOceanFailure.AccessDenied)]
-    public void Classify_ClearRefusal_GivesTheFailure(HttpStatusCode status, string id, DigitalOceanFailure expected)
+    [Fact]
+    public void Classify_ClearRefusal_GivesTheFailure()
     {
-        Assert.Equal(expected, DigitalOceanErrors.Classify((int)status, id, false));
+        (HttpStatusCode Status, string Id, DigitalOceanFailure Expected)[] refusals =
+        [
+            (HttpStatusCode.NotFound, "not_found", DigitalOceanFailure.NotFound),
+            (HttpStatusCode.Unauthorized, "unauthorized", DigitalOceanFailure.AccessDenied),
+            (HttpStatusCode.Forbidden, "forbidden", DigitalOceanFailure.AccessDenied),
+        ];
+
+        foreach (var (status, id, expected) in refusals)
+        {
+            Assert.Equal(expected, DigitalOceanErrors.Classify((int)status, id, false));
+        }
     }
 
     /// <summary>
@@ -78,7 +82,51 @@ public sealed class DigitalOceanErrorsTests
     {
         Assert.Equal(PanelRefusalReason.AccessDenied, DigitalOceanErrors.ToRefusal(DigitalOceanFailure.AccessDenied));
         Assert.Equal(PanelRefusalReason.Other, DigitalOceanErrors.ToRefusal(DigitalOceanFailure.Rejected));
-        Assert.Throws<DigitalOceanApiException>(() => DigitalOceanErrors.ToRefusal(DigitalOceanFailure.NotFound));
+        var thrown = Assert.Throws<DigitalOceanApiException>(
+            () => DigitalOceanErrors.ToRefusal(DigitalOceanFailure.NotFound));
+        Assert.Equal(DigitalOceanApiFailureKind.InvalidAnswer, thrown.Kind);
+    }
+
+    /// <summary>
+    /// A failure that is not defined is neither a reason nor a missing resource: it is rejected, not guessed.
+    /// </summary>
+    [Fact]
+    public void ToRefusal_UndefinedFailure_Throws()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => DigitalOceanErrors.ToRefusal((DigitalOceanFailure)99));
+    }
+
+    /// <summary>
+    /// A resource the platform does not hold gets the reason the caller chose, and any other failure its own.
+    /// </summary>
+    [Fact]
+    public void ToRefusal_WithTheReasonForAMissingResource_UsesItOnlyForNotFound()
+    {
+        Assert.Equal(
+            PanelRefusalReason.PackageUnknown,
+            DigitalOceanErrors.ToRefusal(DigitalOceanFailure.NotFound, PanelRefusalReason.PackageUnknown));
+        Assert.Equal(
+            PanelRefusalReason.AccessDenied,
+            DigitalOceanErrors.ToRefusal(DigitalOceanFailure.AccessDenied, PanelRefusalReason.PackageUnknown));
+    }
+
+    /// <summary>
+    /// An answer that is not a clear, final refusal tells its kind from its status alone: 429 is a rate limit, 500 and
+    /// above a server error, anything else an answer the plugin does not know.
+    /// </summary>
+    /// <param name="status">The HTTP status.</param>
+    /// <param name="expected">The kind.</param>
+    [Theory]
+    [InlineData(429, DigitalOceanApiFailureKind.RateLimited)]
+    [InlineData(500, DigitalOceanApiFailureKind.ServerError)]
+    [InlineData(503, DigitalOceanApiFailureKind.ServerError)]
+    [InlineData(599, DigitalOceanApiFailureKind.ServerError)]
+    [InlineData(400, DigitalOceanApiFailureKind.InvalidAnswer)]
+    [InlineData(409, DigitalOceanApiFailureKind.InvalidAnswer)]
+    [InlineData(499, DigitalOceanApiFailureKind.InvalidAnswer)]
+    public void KindOf_Status_TellsTheKind(int status, DigitalOceanApiFailureKind expected)
+    {
+        Assert.Equal(expected, DigitalOceanErrors.KindOf(status));
     }
 
     /// <summary>

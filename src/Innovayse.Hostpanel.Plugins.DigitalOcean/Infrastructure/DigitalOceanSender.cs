@@ -1,7 +1,9 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Dtos;
@@ -10,12 +12,13 @@ using Microsoft.Extensions.Logging;
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure;
 
 /// <summary>
-/// Sends one call on the client the host's transport provides and reads its answer. Each call has a deadline and
-/// reads at most a limited number of bytes (see <see cref="DigitalOceanRequestLimits"/>). A success is the JSON the
-/// caller asked for. An error answer is decided from its HTTP status and its short id alone
-/// (<see cref="DigitalOceanErrors.Classify"/>): a clear, final refusal comes back as a failure, everything else (a
-/// rate limit, a server error, a body that is not the platform's JSON, a call that is too slow) is thrown. It logs
-/// the label of the call and the HTTP status, and nothing the platform said.
+/// Sends one call on the client the host's transport provides and reads its answer. Each call has a deadline and reads
+/// at most a limited number of bytes (see <see cref="DigitalOceanRequestLimits"/>). An answer must come from the
+/// address the call was sent to, also after redirects. A success is the JSON the caller asked for, or exactly HTTP 204
+/// for a call that carries no body. An error answer is decided from its HTTP status and its short id alone (see
+/// <see cref="DigitalOceanErrors.Classify"/>): a clear, final refusal comes back as a failure, everything else (a rate
+/// limit, a server error, a body that is not the platform's JSON, a call that is too slow) is thrown. It logs the label
+/// of the call and the HTTP status, and nothing the platform said.
 /// </summary>
 internal sealed class DigitalOceanSender
 {
@@ -25,9 +28,15 @@ internal sealed class DigitalOceanSender
     private const string JsonMediaType = "application/json";
 
     /// <summary>
-    /// How the plugin reads and writes JSON; the wire names are pinned on the Wire records.
+    /// The HTTP status of an answer that carries no body, the only success of a call that expects none.
     /// </summary>
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private const int NoContentStatus = (int)HttpStatusCode.NoContent;
+
+    /// <summary>
+    /// How the plugin reads and writes JSON: the plain defaults, so a member is matched by exactly the name pinned on
+    /// the Wire record, case included.
+    /// </summary>
+    private static readonly JsonSerializerOptions Json = new();
 
     /// <summary>
     /// The client from the host's transport; the host owns its connection pool.
@@ -88,7 +97,7 @@ internal sealed class DigitalOceanSender
     }
 
     /// <summary>
-    /// Sends a call whose success carries no body, such as a delete.
+    /// Sends a call whose success carries no body, such as a delete. Only HTTP 204 is a success.
     /// </summary>
     /// <param name="call">The call.</param>
     /// <param name="ct">Cancellation token.</param>
@@ -116,11 +125,19 @@ internal sealed class DigitalOceanSender
         try
         {
             return JsonSerializer.Deserialize<TWire>(answer.Text, Json)
-                ?? throw new DigitalOceanApiException(call.Operation, answer.Status, "the answer is empty");
+                ?? throw new DigitalOceanApiException(
+                    DigitalOceanApiFailureKind.InvalidAnswer,
+                    call.Operation,
+                    answer.Status,
+                    "the answer is empty");
         }
         catch (JsonException)
         {
-            throw new DigitalOceanApiException(call.Operation, answer.Status, "the answer is not the expected JSON");
+            throw new DigitalOceanApiException(
+                DigitalOceanApiFailureKind.InvalidAnswer,
+                call.Operation,
+                answer.Status,
+                "the answer is not the expected JSON");
         }
     }
 
@@ -161,7 +178,10 @@ internal sealed class DigitalOceanSender
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new DigitalOceanApiException(call.Operation, "the platform did not answer in time");
+            throw new DigitalOceanApiException(
+                DigitalOceanApiFailureKind.Timeout,
+                call.Operation,
+                "the platform did not answer in time");
         }
     }
 
@@ -190,12 +210,10 @@ internal sealed class DigitalOceanSender
 
         using var response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
         var status = (int)response.StatusCode;
+        RequireDigitalOcean(call, response, status);
         if (response.IsSuccessStatusCode)
         {
-            var text = readBody
-                ? await DigitalOceanBodyReader.ReadAsync(response, call.Operation, status, _limits.MaxResponseBytes, ct)
-                : string.Empty;
-            return new DigitalOceanAnswer(status, text, null);
+            return await ReadSuccessAsync(call, response, status, readBody, ct);
         }
 
         var errorText = await DigitalOceanBodyReader.ReadAsync(
@@ -213,8 +231,79 @@ internal sealed class DigitalOceanSender
 
         var known = DigitalOceanErrors.SafeId(errorId);
         throw new DigitalOceanApiException(
+            DigitalOceanErrors.KindOf(status),
             call.Operation,
             status,
             known is null ? "unexpected answer" : $"unexpected answer ({known})");
+    }
+
+    /// <summary>
+    /// Reads a successful answer: its body, or nothing for a call that carries none.
+    /// </summary>
+    /// <param name="call">The call.</param>
+    /// <param name="response">The answer, whose headers have been read.</param>
+    /// <param name="status">The HTTP status.</param>
+    /// <param name="readBody">Whether the call expects a body.</param>
+    /// <param name="ct">Cancellation token that carries the deadline.</param>
+    /// <returns>The success.</returns>
+    /// <exception cref="DigitalOceanApiException">
+    /// A call that expects no body was answered with anything but HTTP 204, or the body is too large.
+    /// </exception>
+    private async Task<DigitalOceanAnswer> ReadSuccessAsync(
+        DigitalOceanCall call,
+        HttpResponseMessage response,
+        int status,
+        bool readBody,
+        CancellationToken ct)
+    {
+        if (readBody)
+        {
+            var text = await DigitalOceanBodyReader.ReadAsync(
+                response,
+                call.Operation,
+                status,
+                _limits.MaxResponseBytes,
+                ct);
+            return new DigitalOceanAnswer(status, text, null);
+        }
+
+        if (status != NoContentStatus)
+        {
+            throw new DigitalOceanApiException(
+                DigitalOceanApiFailureKind.InvalidAnswer,
+                call.Operation,
+                status,
+                "the answer is not the empty one the call expects");
+        }
+
+        return new DigitalOceanAnswer(status, string.Empty, null);
+    }
+
+    /// <summary>
+    /// Makes sure the answer came from the DigitalOcean address, also when the client followed a redirect on the way.
+    /// </summary>
+    /// <param name="call">The call.</param>
+    /// <param name="response">The answer.</param>
+    /// <param name="status">The HTTP status.</param>
+    /// <exception cref="DigitalOceanApiException">
+    /// The request that was finally answered went to another address.
+    /// </exception>
+    private void RequireDigitalOcean(DigitalOceanCall call, HttpResponseMessage response, int status)
+    {
+        var answered = response.RequestMessage?.RequestUri;
+        if (answered is not null
+            && Uri.Compare(
+                answered,
+                _endpoint.BaseAddress,
+                UriComponents.SchemeAndServer,
+                UriFormat.UriEscaped,
+                StringComparison.OrdinalIgnoreCase) != 0)
+        {
+            throw new DigitalOceanApiException(
+                DigitalOceanApiFailureKind.InvalidAnswer,
+                call.Operation,
+                status,
+                "the answer came from another address");
+        }
     }
 }

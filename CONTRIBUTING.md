@@ -14,7 +14,7 @@ The short version:
 - A change comes with its tests, in the same pull request.
 - Layers point inward only: Domain, Application, Infrastructure.
 - Build and test in a container with the repository's `.editorconfig`; warnings are errors.
-- Never commit a key, a token, a real merchant credential or a vendor response containing one.
+- Never commit a key, a token or a vendor response containing one.
 - Commit messages and pull request text are plain sentences.
 
 Releases are made only by a maintainer, as described in [rules/plugin.md](rules/plugin.md).

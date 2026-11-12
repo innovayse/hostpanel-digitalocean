@@ -1,22 +1,18 @@
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 
 /// <summary>
-/// The numbers a DigitalOcean API address is built from when the host saved nothing more specific.
+/// The one address the plugin sends a token to. A server record that names any other host or port gets no request, so
+/// an account token can never be sent to a place other than DigitalOcean itself.
 /// </summary>
-public static class DigitalOceanConnectionDefaults
+internal static class DigitalOceanConnectionDefaults
 {
     /// <summary>
-    /// The port the API answers on; the host never guesses a port for a plugin.
+    /// The host name of the API, the only host the plugin talks to.
+    /// </summary>
+    public const string Host = "api.digitalocean.com";
+
+    /// <summary>
+    /// The port the API answers on, the only port the plugin talks to.
     /// </summary>
     public const int Port = 443;
-
-    /// <summary>
-    /// The lowest TCP port an address may carry.
-    /// </summary>
-    public const int MinPort = 1;
-
-    /// <summary>
-    /// The highest TCP port an address may carry.
-    /// </summary>
-    public const int MaxPort = 65535;
 }

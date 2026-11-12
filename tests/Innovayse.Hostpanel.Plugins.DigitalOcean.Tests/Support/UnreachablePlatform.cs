@@ -16,6 +16,6 @@ internal sealed class UnreachablePlatform : HttpMessageHandler
         HttpRequestMessage request,
         CancellationToken cancellationToken)
     {
-        throw new HttpRequestException("connection refused by api.digitalocean.example.test:443");
+        throw new HttpRequestException("connection refused by api.digitalocean.com:443");
     }
 }

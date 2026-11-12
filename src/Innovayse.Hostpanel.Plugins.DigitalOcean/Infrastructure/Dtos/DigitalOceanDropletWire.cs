@@ -19,7 +19,7 @@ internal sealed record DigitalOceanDropletWire(
     [property: JsonPropertyName("name")] string? Name,
     [property: JsonPropertyName("status")] string? Status,
     [property: JsonPropertyName("size_slug")] string? SizeSlug,
-    [property: JsonPropertyName("tags")] List<string>? Tags,
+    [property: JsonPropertyName("tags")] IReadOnlyList<string>? Tags,
     [property: JsonPropertyName("locked")] bool? Locked,
     [property: JsonPropertyName("memory")] long? Memory,
     [property: JsonPropertyName("disk")] long? Disk,

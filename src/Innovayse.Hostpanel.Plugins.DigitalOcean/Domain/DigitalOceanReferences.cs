@@ -5,7 +5,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 /// <summary>
 /// Reads the provisioning reference of a droplet: the platform's numeric id as decimal text.
 /// </summary>
-public static class DigitalOceanReferences
+internal static class DigitalOceanReferences
 {
     /// <summary>
     /// Reads a reference.

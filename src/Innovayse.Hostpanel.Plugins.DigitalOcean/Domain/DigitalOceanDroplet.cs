@@ -23,7 +23,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 /// <param name="DiskBytes">
 /// The size of the disk in bytes, or <see langword="null"/> when the platform does not say.
 /// </param>
-public sealed record DigitalOceanDroplet(
+internal sealed record DigitalOceanDroplet(
     long Id,
     string Name,
     DigitalOceanDropletStatus Status,
@@ -46,8 +46,15 @@ public sealed record DigitalOceanDroplet(
     public bool IsSuspended => DigitalOceanTags.IsSuspended(Tags);
 
     /// <summary>
+    /// Gets a value indicating whether a plan change powered the droplet off while it was running and has yet to power
+    /// it on again.
+    /// </summary>
+    public bool IsAwaitingPowerOn => DigitalOceanTags.WasRunningBeforeChange(Tags);
+
+    /// <summary>
     /// Gets the power state the host shows: suspended wins over the platform's status; a status in between has none.
     /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The status is not a defined status.</exception>
     public VirtualServerPowerState? PowerState
     {
         get
@@ -62,7 +69,8 @@ public sealed record DigitalOceanDroplet(
                 DigitalOceanDropletStatus.Active => VirtualServerPowerState.Running,
                 DigitalOceanDropletStatus.Off => VirtualServerPowerState.Stopped,
                 DigitalOceanDropletStatus.New => VirtualServerPowerState.Provisioning,
-                _ => null,
+                DigitalOceanDropletStatus.Archive or DigitalOceanDropletStatus.Unknown => null,
+                _ => throw new ArgumentOutOfRangeException(nameof(Status), Status, "The status is not defined."),
             };
         }
     }

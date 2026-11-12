@@ -4,7 +4,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 /// The labels of the calls the plugin makes, used in log lines and exception messages instead of an address, so no
 /// droplet id or name appears in either.
 /// </summary>
-public static class DigitalOceanOperations
+internal static class DigitalOceanOperations
 {
     /// <summary>
     /// Reads one droplet.
@@ -12,9 +12,9 @@ public static class DigitalOceanOperations
     public const string GetDroplet = "get droplet";
 
     /// <summary>
-    /// Looks a droplet up by the tag of its service.
+    /// Looks the droplets up by the tag of their service.
     /// </summary>
-    public const string FindDroplet = "find droplet";
+    public const string FindDroplets = "find droplets";
 
     /// <summary>
     /// Reads a page of droplets.
@@ -72,7 +72,12 @@ public static class DigitalOceanOperations
     public const string PowerOn = "power on";
 
     /// <summary>
-    /// Powers a droplet off.
+    /// Asks a droplet to shut down.
+    /// </summary>
+    public const string Shutdown = "shut down";
+
+    /// <summary>
+    /// Cuts the power of a droplet.
     /// </summary>
     public const string PowerOff = "power off";
 
@@ -85,16 +90,6 @@ public static class DigitalOceanOperations
     /// Moves a droplet to another size.
     /// </summary>
     public const string Resize = "resize";
-
-    /// <summary>
-    /// Reinstalls a droplet.
-    /// </summary>
-    public const string Rebuild = "rebuild";
-
-    /// <summary>
-    /// Resets the root password.
-    /// </summary>
-    public const string ResetPassword = "reset password";
 
     /// <summary>
     /// Reads an action while waiting for it.

@@ -20,9 +20,10 @@ internal sealed class ProviderHarness
     public const string SamplePassword = "Sample-pass-9154";
 
     /// <summary>
-    /// The host name of the saved server; synthetic.
+    /// The host name of the saved server: the real address of the API, which the fake platform answers behind the fake
+    /// transport, so no request leaves the machine.
     /// </summary>
-    public const string Host = "api.digitalocean.example.test";
+    public const string Host = "api.digitalocean.com";
 
     /// <summary>
     /// The region the plugin setting names by default.
@@ -93,10 +94,16 @@ internal sealed class ProviderHarness
     /// </summary>
     /// <param name="token">The token to use; the fake accepts <see cref="FakeDigitalOcean.Token"/>.</param>
     /// <param name="useSsl">The server's SSL setting.</param>
+    /// <param name="host">The host name of the record.</param>
+    /// <param name="port">The port of the record, or <see langword="null"/> for none.</param>
     /// <returns>The server.</returns>
-    public static PanelServerConnection Server(string? token = FakeDigitalOcean.Token, bool useSsl = true)
+    public static PanelServerConnection Server(
+        string? token = FakeDigitalOcean.Token,
+        bool useSsl = true,
+        string host = Host,
+        int? port = null)
     {
-        return new PanelServerConnection(7, "cloud-one", Host, null, null, useSsl, null, null, token);
+        return new PanelServerConnection(7, "cloud-one", host, null, port, useSsl, null, null, token);
     }
 
     /// <summary>

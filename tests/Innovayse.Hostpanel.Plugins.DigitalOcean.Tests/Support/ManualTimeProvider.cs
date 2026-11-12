@@ -1,15 +1,17 @@
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Support;
 
 /// <summary>
-/// A clock that stands still at a moment the test chooses and whose timers fire at once, so a wait between two reads of
-/// an action takes no real time. It counts the timers it created, which is how many pauses the plugin made.
+/// A clock that shows a moment the test chooses and whose timers fire at once, so a wait between two reads of an action
+/// takes no real time. Every timer moves the clock on by the pause it was asked for, so a deadline measured on this
+/// clock is reached after the pauses it allows. It counts the timers it created, which is the number of pauses the
+/// plugin made.
 /// </summary>
 internal sealed class ManualTimeProvider : TimeProvider
 {
     /// <summary>
     /// The moment the clock shows.
     /// </summary>
-    private readonly DateTimeOffset _now;
+    private DateTimeOffset _now;
 
     /// <summary>
     /// Initializes the clock.
@@ -35,6 +37,7 @@ internal sealed class ManualTimeProvider : TimeProvider
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         Pauses++;
+        _now += dueTime;
         return new ImmediateTimer(callback, state);
     }
 

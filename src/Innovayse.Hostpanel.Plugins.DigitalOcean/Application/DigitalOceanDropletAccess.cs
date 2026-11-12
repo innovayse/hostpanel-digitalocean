@@ -15,23 +15,45 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Application;
 internal static class DigitalOceanDropletAccess
 {
     /// <summary>
-    /// Reads the droplet a service refers to.
+    /// Reads the droplet a service refers to. A reference the host never got, because a create ended before the answer
+    /// reached it, is replaced by a search for the droplet that carries the tag of the service.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="service">The service; its reference is the platform's id of the droplet.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
-    /// The droplet, or <c>NotFound</c> when the reference is not one the plugin issued or the account holds no
-    /// such droplet.
+    /// The droplet, or <c>NotFound</c> when the reference is not one the plugin issued or the account holds none.
     /// </returns>
-    public static Task<DigitalOceanResult<DigitalOceanDroplet>> LoadAsync(
+    /// <exception cref="DigitalOceanApiException">The service has no reference and more than one droplet.</exception>
+    public static async Task<DigitalOceanResult<DigitalOceanDroplet>> LoadAsync(
         IDigitalOceanApi api,
         PanelService service,
         CancellationToken ct)
     {
-        return DigitalOceanReferences.TryParse(service.ProvisioningRef, out var id)
-            ? api.GetDropletAsync(id, ct)
-            : Task.FromResult(DigitalOceanResult<DigitalOceanDroplet>.Fail(DigitalOceanFailure.NotFound));
+        if (DigitalOceanReferences.TryParse(service.ProvisioningRef, out var id))
+        {
+            return await api.GetDropletAsync(id, ct);
+        }
+
+        if (!string.IsNullOrWhiteSpace(service.ProvisioningRef))
+        {
+            return DigitalOceanResult<DigitalOceanDroplet>.Fail(DigitalOceanFailure.NotFound);
+        }
+
+        var found = await api.ListServiceDropletsAsync(service.ServiceId, ct);
+        if (found.Failure is { } failure)
+        {
+            return DigitalOceanResult<DigitalOceanDroplet>.Fail(failure);
+        }
+
+        return found.Value.Count switch
+        {
+            0 => DigitalOceanResult<DigitalOceanDroplet>.Fail(DigitalOceanFailure.NotFound),
+            1 => DigitalOceanResult<DigitalOceanDroplet>.Accept(found.Value[0]),
+            _ => throw new DigitalOceanApiException(
+                DigitalOceanApiFailureKind.InvalidAnswer,
+                "more than one droplet carries the tag of the service"),
+        };
     }
 
     /// <summary>
@@ -72,17 +94,6 @@ internal static class DigitalOceanDropletAccess
     }
 
     /// <summary>
-    /// Builds the refusal for a droplet the host has suspended, which the client may neither start nor change.
-    /// </summary>
-    /// <typeparam name="T">The kind of value the operation answers.</typeparam>
-    /// <returns>A refusal with <see cref="PanelRefusalReason.AccessDenied"/>.</returns>
-    public static ValueResult<T, PanelRefusalReason> Suspended<T>()
-        where T : class
-    {
-        return ValueResult<T, PanelRefusalReason>.Refused(PanelRefusalReason.AccessDenied);
-    }
-
-    /// <summary>
     /// Makes sure a droplet is running or off and not held for another change, the two states an operation can act on.
     /// </summary>
     /// <param name="droplet">The droplet.</param>
@@ -94,7 +105,9 @@ internal static class DigitalOceanDropletAccess
     {
         if (droplet.Locked || droplet.Status is not (DigitalOceanDropletStatus.Active or DigitalOceanDropletStatus.Off))
         {
-            throw new DigitalOceanApiException("the droplet is changing state or its state is unknown");
+            throw new DigitalOceanApiException(
+                DigitalOceanApiFailureKind.Busy,
+                "the droplet is changing state or its state is unknown");
         }
     }
 }

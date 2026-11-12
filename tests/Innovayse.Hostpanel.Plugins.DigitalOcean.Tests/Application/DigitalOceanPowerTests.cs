@@ -2,13 +2,13 @@ using System.Net;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Provisioning;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Support;
 
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Application;
 
 /// <summary>
-/// Start, stop, reboot, suspend and unsuspend: the state each one wants, what a repeat does, and how a suspension
-/// is kept.
+/// Start, stop, reboot, suspend and unsuspend: the state each wants, what a repeat does, and how a suspension is kept.
 /// </summary>
 public sealed class DigitalOceanPowerTests
 {
@@ -109,10 +109,10 @@ public sealed class DigitalOceanPowerTests
     }
 
     /// <summary>
-    /// A running droplet is powered off, hard, and the action is waited for.
+    /// A running droplet is shut down gracefully, and the action is waited for; the power is not cut.
     /// </summary>
     [Fact]
-    public async Task Stop_RunningDroplet_IsPoweredOff()
+    public async Task Stop_RunningDroplet_IsShutDownGracefully()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142");
 
@@ -120,7 +120,41 @@ public sealed class DigitalOceanPowerTests
 
         Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
         Assert.Equal("off", droplet.Status);
-        Assert.Equal(["power_off"], Harness.Cloud.ActionTypesPosted(droplet.Id));
+        Assert.Equal(["shutdown"], Harness.Cloud.ActionTypesPosted(droplet.Id));
+    }
+
+    /// <summary>
+    /// A shutdown that ends in an error is followed by a power off, so the droplet still stops.
+    /// </summary>
+    [Fact]
+    public async Task Stop_ShutdownFails_CutsThePower()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142");
+        Harness.Cloud.ShutdownFails = true;
+
+        var result = await Harness.Provider.StopServerAsync(ProviderHarness.On(droplet), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Equal("off", droplet.Status);
+        Assert.Equal(["shutdown", "power_off"], Harness.Cloud.ActionTypesPosted(droplet.Id));
+    }
+
+    /// <summary>
+    /// A shutdown that never ends is given up on after its own short deadline, not the long one, and the power is cut.
+    /// </summary>
+    [Fact]
+    public async Task Stop_ShutdownNeverEnds_CutsThePowerAfterTheShutdownDeadline()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142");
+        Harness.Cloud.ShutdownHangs = true;
+
+        var result = await Harness.Provider.StopServerAsync(ProviderHarness.On(droplet), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Equal("off", droplet.Status);
+        Assert.Equal(["shutdown", "power_off"], Harness.Cloud.ActionTypesPosted(droplet.Id));
+        var shutdownPauses = DigitalOceanPolling.ShutdownSeconds / DigitalOceanPolling.IntervalSeconds;
+        Assert.Equal(shutdownPauses + 1, Harness.Clock.Pauses);
     }
 
     /// <summary>
@@ -202,6 +236,24 @@ public sealed class DigitalOceanPowerTests
         Assert.Equal(
             ["/v2/tags", "/v2/tags/hostpanel-suspended/resources", $"/v2/droplets/{droplet.Id}/actions"],
             order);
+        Assert.Equal(["shutdown"], Harness.Cloud.ActionTypesPosted(droplet.Id));
+    }
+
+    /// <summary>
+    /// A suspension powers the droplet off hard when the shutdown does not work, and the tag is on all the same.
+    /// </summary>
+    [Fact]
+    public async Task Suspend_ShutdownFails_CutsThePower()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142");
+        Harness.Cloud.ShutdownFails = true;
+
+        var result = await Harness.Provider.SuspendServerAsync(Suspend(droplet), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Contains(SuspendedTag, droplet.Tags);
+        Assert.Equal("off", droplet.Status);
+        Assert.Equal(["shutdown", "power_off"], Harness.Cloud.ActionTypesPosted(droplet.Id));
     }
 
     /// <summary>

@@ -16,12 +16,12 @@ A change is finished when its tests exist and pass. Tests are written with the c
 | `Application/` | the provider through its public surface, including the `VirtualServerContract` checks of the SDK | a fake DigitalOcean API behind a fake `IPanelTransport` |
 | `Infrastructure/` | the API client and the action waiter: addresses, authentication, what a failure reveals | the same fake platform |
 | `Architecture/` | the layer rules as assertions | the compiled assembly |
-| root | manifest and release metadata tests | the manifest copied beside the test assembly |
+| root | manifest and release metadata tests | the manifest as written in the repository |
 
 Test names are `Method_Scenario_Expectation`. Every test class and method carries an XML summary, and every test class is
 `sealed`. A test must be able to fail: it asserts the outcome it names, and a warning that is logged is asserted by its
-content. The repository root, the manifest and the WebP header are read by one helper, `Support/RepositoryFiles`. The listing
-tests pin every picture at 1600 by 1000 pixels.
+content. The repository root, the manifest and the WebP header are read by one helper, `Support/RepositoryFiles`. The
+listing tests pin every picture at 1600 by 1000 pixels.
 
 ## Rules
 
@@ -30,7 +30,9 @@ tests pin every picture at 1600 by 1000 pixels.
   by a fake. A mocking library is not used.
 - **Secrets never leak.** Tests assert that a token, a root password or a console address does not appear in a result, an
   exception message or a log line.
-- **Fixtures are synthetic.** No real host name, key, token or server data.
+- **Fixtures are synthetic.** No real key, token or server data. The one real name is `api.digitalocean.com`, the only
+  address the plugin talks to: the harness uses it, and the fake handler answers it behind the fake transport, so no
+  request ever leaves the machine.
 
 ## Running
 

@@ -2,13 +2,14 @@ using System.Net;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Provisioning;
 using Hostpanel.Sdk.Plugins.VirtualServers;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Support;
 
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Application;
 
 /// <summary>
-/// Terminate, rebuild, change plan and reset the root password: what each one sends, what it refuses and what it never
+/// Terminate, change plan, rebuild and reset the root password: what each one sends, what it refuses and what it never
 /// takes for a success.
 /// </summary>
 public sealed class DigitalOceanLifecycleTests
@@ -17,6 +18,11 @@ public sealed class DigitalOceanLifecycleTests
     /// The tag that marks a suspended droplet.
     /// </summary>
     private const string SuspendedTag = "hostpanel-suspended";
+
+    /// <summary>
+    /// The tag that marks a droplet a plan change powered off while it was running.
+    /// </summary>
+    private const string WasRunningTag = "hostpanel-was-running";
 
     /// <summary>
     /// Gets the harness the test runs on.
@@ -34,18 +40,6 @@ public sealed class DigitalOceanLifecycleTests
     }
 
     /// <summary>
-    /// Builds a rebuild context for a droplet.
-    /// </summary>
-    /// <param name="droplet">The droplet.</param>
-    /// <param name="image">The image slug.</param>
-    /// <returns>The context.</returns>
-    private static VirtualServerRebuildContext Rebuild(FakeDroplet droplet, string image = "debian-12-x64")
-    {
-        var context = ProviderHarness.On(droplet);
-        return new VirtualServerRebuildContext(context.Server, context.Service, image, ProviderHarness.SamplePassword);
-    }
-
-    /// <summary>
     /// Builds a plan change for a droplet.
     /// </summary>
     /// <param name="droplet">The droplet.</param>
@@ -58,23 +52,28 @@ public sealed class DigitalOceanLifecycleTests
     }
 
     /// <summary>
-    /// Builds a password reset for a droplet.
+    /// Builds a plan change for a service the host has no droplet reference for.
     /// </summary>
-    /// <param name="droplet">The droplet.</param>
+    /// <param name="plan">The size slug.</param>
     /// <returns>The context.</returns>
-    private static PanelChangePasswordContext Reset(FakeDroplet droplet)
+    private static PanelChangePackageContext PlanWithoutReference(string plan)
     {
-        var context = ProviderHarness.On(droplet);
-        return new PanelChangePasswordContext(context.Server, context.Service, ProviderHarness.SamplePassword);
+        return new PanelChangePackageContext(
+            ProviderHarness.Server(),
+            ProviderHarness.Service(null),
+            new PanelPackage(plan));
     }
 
     /// <summary>
-    /// Checks that a request holds the root password neither in its address nor in its body.
+    /// Lists the tag and power requests the plugin sent to one droplet, in order, as method and last path segment.
     /// </summary>
-    /// <param name="request">The request.</param>
-    private static void AssertNoPassword(RecordedRequest request)
+    /// <returns>The requests.</returns>
+    private string[] ChangeRequests()
     {
-        Assert.DoesNotContain(ProviderHarness.SamplePassword, request.Body + request.Path, StringComparison.Ordinal);
+        return Harness.Cloud.Requests
+            .Where(request => request.Method != HttpMethod.Get)
+            .Select(request => $"{request.Method} {request.Path.Split('/')[^1]}")
+            .ToArray();
     }
 
     /// <summary>
@@ -110,10 +109,10 @@ public sealed class DigitalOceanLifecycleTests
     /// A reference the plugin never issued names no droplet, so nothing is sent and nothing is left to delete.
     /// </summary>
     [Fact]
-    public async Task Terminate_ReferenceTheHostNeverGot_IsAlreadyAppliedWithoutARequest()
+    public async Task Terminate_ReferenceThePluginNeverIssued_IsAlreadyAppliedWithoutARequest()
     {
         var result = await Harness.Provider.TerminateServerAsync(
-            Terminate(ProviderHarness.Service(null)),
+            Terminate(ProviderHarness.Service("not-a-droplet")),
             CancellationToken.None);
 
         Assert.Equal(PanelOperationOutcome.AlreadyApplied, result.Outcome);
@@ -121,9 +120,66 @@ public sealed class DigitalOceanLifecycleTests
     }
 
     /// <summary>
-    /// A droplet is gone only when the platform says so with its own 404 and its own id. A 404 with another id, or
-    /// from a proxy in front of the platform, is not that answer and is thrown, so a droplet that bills is
-    /// never forgotten.
+    /// A create that ended before its answer reached the host left a droplet and no reference. A terminate looks for
+    /// the droplets that carry the tag of the service and deletes every one of them, because they bill, and leaves the
+    /// droplets of other services alone.
+    /// </summary>
+    [Fact]
+    public async Task Terminate_ReferenceTheHostNeverGot_DeletesTheDropletsOfTheServiceTag()
+    {
+        Harness.Cloud.AddDroplet("web-0142", serviceId: 42);
+        Harness.Cloud.AddDroplet("web-0143", serviceId: 42);
+        var other = Harness.Cloud.AddDroplet("web-0900", serviceId: 7);
+
+        var result = await Harness.Provider.TerminateServerAsync(
+            Terminate(ProviderHarness.Service(null)),
+            CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Equal(other.Id, Assert.Single(Harness.Cloud.Droplets.Keys));
+    }
+
+    /// <summary>
+    /// A service without a reference and without a tagged droplet has nothing to delete: already applied, and no
+    /// droplet is touched.
+    /// </summary>
+    [Fact]
+    public async Task Terminate_ReferenceTheHostNeverGotAndNoTaggedDroplet_IsAlreadyApplied()
+    {
+        Harness.Cloud.AddDroplet("web-0900", serviceId: 7);
+
+        var result = await Harness.Provider.TerminateServerAsync(
+            Terminate(ProviderHarness.Service(null)),
+            CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.AlreadyApplied, result.Outcome);
+        Assert.Single(Harness.Cloud.Droplets);
+        Assert.DoesNotContain(Harness.Cloud.Requests, request => request.Method == HttpMethod.Delete);
+    }
+
+    /// <summary>
+    /// A token that may not list the droplets cannot prove that none is left, so the terminate is refused.
+    /// </summary>
+    [Fact]
+    public async Task Terminate_ReferenceTheHostNeverGotAndListingForbidden_IsRefused()
+    {
+        Harness.Cloud.AddDroplet("web-0142", serviceId: 42);
+        Harness.Cloud.Override = request => request.Method == HttpMethod.Get
+            ? FakeDigitalOcean.Error(HttpStatusCode.Forbidden, "forbidden")
+            : null;
+
+        var result = await Harness.Provider.TerminateServerAsync(
+            Terminate(ProviderHarness.Service(null)),
+            CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Refused, result.Outcome);
+        Assert.Equal(PanelRefusalReason.AccessDenied, result.Reason);
+        Assert.Single(Harness.Cloud.Droplets);
+    }
+
+    /// <summary>
+    /// A droplet is gone only when the platform says so with its own 404 and its own id. A 404 with another id, or from
+    /// a proxy in front of the platform, is not that answer and is thrown, so a droplet that bills is never forgotten.
     /// </summary>
     /// <param name="id">
     /// The error id of the 404, or <see langword="null"/> for a body that is not the platform's.
@@ -192,87 +248,74 @@ public sealed class DigitalOceanLifecycleTests
     }
 
     /// <summary>
-    /// A rebuild posts the image slug, waits for the action and answers that no password was generated.
+    /// A rebuild cannot apply the password the host asks for, so it is not supported and changes nothing: the host
+    /// never believes a password was set that was not.
     /// </summary>
     [Fact]
-    public async Task Rebuild_ExistingDroplet_InstallsTheImage()
+    public async Task Rebuild_IsNotSupportedAndChangesNothing()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142");
+        var context = ProviderHarness.On(droplet);
 
-        var result = await Harness.Provider.RebuildServerAsync(Rebuild(droplet), CancellationToken.None);
+        var result = await Harness.Provider.RebuildServerAsync(
+            new VirtualServerRebuildContext(
+                context.Server,
+                context.Service,
+                "debian-12-x64",
+                ProviderHarness.SamplePassword),
+            CancellationToken.None);
 
-        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
-        Assert.Null(result.Value?.GeneratedPassword);
-        Assert.Equal("debian-12-x64", droplet.Image);
-        Assert.Equal(["rebuild"], Harness.Cloud.ActionTypesPosted(droplet.Id));
-        Assert.Equal(1, Harness.Clock.Pauses);
+        Assert.Equal(PanelOperationOutcome.NotSupported, result.Outcome);
+        Assert.Null(result.Value);
+        Assert.DoesNotContain(Harness.Cloud.Requests, request => request.Method != HttpMethod.Get);
+        Assert.Equal("active", droplet.Status);
     }
 
     /// <summary>
-    /// The password the host sends with a rebuild is never sent to the platform.
+    /// A root password reset cannot set the password the host asks for, so it is not supported and changes nothing.
     /// </summary>
     [Fact]
-    public async Task Rebuild_Password_IsNeverSent()
+    public async Task ResetRootPassword_IsNotSupportedAndChangesNothing()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142");
+        var context = ProviderHarness.On(droplet);
 
-        await Harness.Provider.RebuildServerAsync(Rebuild(droplet), CancellationToken.None);
+        var result = await Harness.Provider.ResetRootPasswordAsync(
+            new PanelChangePasswordContext(context.Server, context.Service, ProviderHarness.SamplePassword),
+            CancellationToken.None);
 
-        Assert.All(Harness.Cloud.Requests, AssertNoPassword);
+        Assert.Equal(PanelOperationOutcome.NotSupported, result.Outcome);
+        Assert.Null(result.Value);
+        Assert.DoesNotContain(Harness.Cloud.Requests, request => request.Method != HttpMethod.Get);
+        Assert.Equal("active", droplet.Status);
     }
 
     /// <summary>
-    /// An image the platform does not offer, a retired one and a text that is not a slug are refused with ImageUnknown
-    /// and nothing is erased.
-    /// </summary>
-    /// <param name="image">The image slug.</param>
-    [Theory]
-    [InlineData("nope-1")]
-    [InlineData("ubuntu-18-04-x64")]
-    [InlineData("debian/../x")]
-    public async Task Rebuild_UnknownImage_IsRefusedWithImageUnknown(string image)
-    {
-        var droplet = Harness.Cloud.AddDroplet("web-0142");
-
-        var result = await Harness.Provider.RebuildServerAsync(Rebuild(droplet, image), CancellationToken.None);
-
-        Assert.Equal(PanelRefusalReason.ImageUnknown, result.Reason);
-        Assert.Empty(Harness.Cloud.ActionTypesPosted(droplet.Id));
-    }
-
-    /// <summary>
-    /// A suspended droplet is not rebuilt.
+    /// A rebuild and a password reset of a droplet the platform does not hold are NotFound, as the contract of the SDK
+    /// wants, and not NotSupported.
     /// </summary>
     [Fact]
-    public async Task Rebuild_SuspendedDroplet_IsRefusedWithAccessDenied()
+    public async Task RebuildAndResetRootPassword_MissingDroplet_AreNotFound()
     {
-        var droplet = Harness.Cloud.AddDroplet("web-0142", "off");
-        droplet.Tags.Add(SuspendedTag);
+        var context = ProviderHarness.OnUnknown();
 
-        var result = await Harness.Provider.RebuildServerAsync(Rebuild(droplet), CancellationToken.None);
+        var rebuild = await Harness.Provider.RebuildServerAsync(
+            new VirtualServerRebuildContext(context.Server, context.Service, "debian-12-x64", "x"),
+            CancellationToken.None);
+        var reset = await Harness.Provider.ResetRootPasswordAsync(
+            new PanelChangePasswordContext(context.Server, context.Service, "x"),
+            CancellationToken.None);
 
-        Assert.Equal(PanelRefusalReason.AccessDenied, result.Reason);
-        Assert.Empty(Harness.Cloud.ActionTypesPosted(droplet.Id));
+        Assert.Equal(PanelOperationOutcome.NotFound, rebuild.Outcome);
+        Assert.Equal(PanelOperationOutcome.NotFound, reset.Outcome);
     }
 
     /// <summary>
-    /// A droplet held for another change is not rebuilt yet: the call throws so the host retries.
+    /// A running droplet moves to a larger plan with its disk grown, and ends running as it began. It is marked before
+    /// the power goes and the mark is taken off after the power is back.
     /// </summary>
     [Fact]
-    public async Task Rebuild_LockedDroplet_Throws()
-    {
-        var droplet = Harness.Cloud.AddDroplet("web-0142");
-        droplet.Locked = true;
-
-        await Assert.ThrowsAsync<DigitalOceanApiException>(
-            () => Harness.Provider.RebuildServerAsync(Rebuild(droplet), CancellationToken.None));
-    }
-
-    /// <summary>
-    /// A running droplet moves to a larger plan with its disk grown, and ends running as it began.
-    /// </summary>
-    [Fact]
-    public async Task ChangePlan_RunningDroplet_IsPoweredOffResizedAndPoweredOn()
+    public async Task ChangePlan_RunningDroplet_IsMarkedPoweredOffResizedPoweredOnAndUnmarked()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142");
 
@@ -282,14 +325,18 @@ public sealed class DigitalOceanLifecycleTests
         Assert.Equal("s-2vcpu-4gb", droplet.SizeSlug);
         Assert.Equal(80, droplet.DiskGigabytes);
         Assert.Equal("active", droplet.Status);
-        Assert.Equal(["power_off", "resize", "power_on"], Harness.Cloud.ActionTypesPosted(droplet.Id));
+        Assert.DoesNotContain(WasRunningTag, droplet.Tags);
+        Assert.Equal(["shutdown", "resize", "power_on"], Harness.Cloud.ActionTypesPosted(droplet.Id));
+        Assert.Equal(
+            ["POST tags", "POST resources", "POST actions", "POST actions", "POST actions", "DELETE resources"],
+            ChangeRequests());
         var resize = Harness.Cloud.Requests.Single(
             request => request.Body.Contains("\"resize\"", StringComparison.Ordinal));
         Assert.Equal("""{"type":"resize","size":"s-2vcpu-4gb","disk":true}""", resize.Body);
     }
 
     /// <summary>
-    /// A droplet that is off is resized and stays off.
+    /// A droplet that is off is resized and stays off, and is not marked.
     /// </summary>
     [Fact]
     public async Task ChangePlan_StoppedDroplet_StaysOff()
@@ -301,10 +348,11 @@ public sealed class DigitalOceanLifecycleTests
         Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
         Assert.Equal("off", droplet.Status);
         Assert.Equal(["resize"], Harness.Cloud.ActionTypesPosted(droplet.Id));
+        Assert.Equal(["POST actions"], ChangeRequests());
     }
 
     /// <summary>
-    /// A droplet already on the plan is a success and nothing is sent.
+    /// A droplet already on the plan and not waiting to be started is a success and nothing is sent.
     /// </summary>
     [Fact]
     public async Task ChangePlan_AlreadyOnThePlan_IsAlreadyApplied()
@@ -369,10 +417,11 @@ public sealed class DigitalOceanLifecycleTests
 
     /// <summary>
     /// A resize the platform answers with an unprocessable input throws: the same answer also covers a droplet that is
-    /// busy, so it is never read as a final refusal. The droplet was powered off and the retry finds it off.
+    /// busy, so it is never read as a final refusal. The droplet was powered off and marked as running, so the retry
+    /// resizes it, starts it again and takes the mark off.
     /// </summary>
     [Fact]
-    public async Task ChangePlan_ResizeAnsweredUnprocessable_Throws()
+    public async Task ChangePlan_ResizeAnsweredUnprocessable_ThrowsAndTheRetryRestoresTheRunningState()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142");
         Harness.Cloud.Override = request => request.Body.Contains("\"resize\"", StringComparison.Ordinal)
@@ -382,57 +431,120 @@ public sealed class DigitalOceanLifecycleTests
         await Assert.ThrowsAsync<DigitalOceanApiException>(
             () => Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None));
         Harness.Cloud.Override = null;
+        Assert.Equal("off", droplet.Status);
+        Assert.Contains(WasRunningTag, droplet.Tags);
 
         var retry = await Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None);
 
         Assert.Equal(PanelOperationOutcome.Succeeded, retry.Outcome);
         Assert.Equal("s-2vcpu-4gb", droplet.SizeSlug);
+        Assert.Equal("active", droplet.Status);
+        Assert.DoesNotContain(WasRunningTag, droplet.Tags);
     }
 
     /// <summary>
-    /// A password reset of a running droplet posts the reset action and answers that no password is returned, because
-    /// the platform mails it to the owner of the account.
+    /// A power on that fails after the resize leaves the droplet off, on the new size and marked. The retry finds it
+    /// already on the plan, and still starts it again and takes the mark off.
     /// </summary>
     [Fact]
-    public async Task ResetRootPassword_RunningDroplet_PostsTheResetAndAnswersNoPassword()
+    public async Task ChangePlan_PowerOnFailsAfterTheResize_TheRetryStartsTheDroplet()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142");
+        Harness.Cloud.Override = request => request.Body.Contains("power_on", StringComparison.Ordinal)
+            ? FakeDigitalOcean.Error(HttpStatusCode.ServiceUnavailable, "service_unavailable")
+            : null;
 
-        var result = await Harness.Provider.ResetRootPasswordAsync(Reset(droplet), CancellationToken.None);
+        await Assert.ThrowsAsync<DigitalOceanApiException>(
+            () => Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None));
+        Harness.Cloud.Override = null;
+        Assert.Equal("s-2vcpu-4gb", droplet.SizeSlug);
+        Assert.Equal("off", droplet.Status);
+
+        var retry = await Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, retry.Outcome);
+        Assert.Equal("active", droplet.Status);
+        Assert.DoesNotContain(WasRunningTag, droplet.Tags);
+    }
+
+    /// <summary>
+    /// A droplet that is back on, on the new size, but still marked is only unmarked: nothing is powered.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_RunningOnThePlanButStillMarked_IsOnlyUnmarked()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142", sizeSlug: "s-2vcpu-4gb");
+        droplet.Tags.Add(WasRunningTag);
+        Harness.Cloud.KnownTags.Add(WasRunningTag);
+
+        var result = await Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None);
 
         Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
-        Assert.Null(result.Value?.GeneratedPassword);
-        Assert.Equal(["password_reset"], Harness.Cloud.ActionTypesPosted(droplet.Id));
-        Assert.All(Harness.Cloud.Requests, AssertNoPassword);
-    }
-
-    /// <summary>
-    /// A droplet that is off is refused with Other and nothing is sent.
-    /// </summary>
-    [Fact]
-    public async Task ResetRootPassword_StoppedDroplet_IsRefusedWithOther()
-    {
-        var droplet = Harness.Cloud.AddDroplet("web-0142", "off");
-
-        var result = await Harness.Provider.ResetRootPasswordAsync(Reset(droplet), CancellationToken.None);
-
-        Assert.Equal(PanelRefusalReason.Other, result.Reason);
         Assert.Empty(Harness.Cloud.ActionTypesPosted(droplet.Id));
+        Assert.DoesNotContain(WasRunningTag, droplet.Tags);
     }
 
     /// <summary>
-    /// A suspended droplet's password is not reset.
+    /// A service the host has no reference for is moved by the droplet that carries the tag of the service.
     /// </summary>
     [Fact]
-    public async Task ResetRootPassword_SuspendedDroplet_IsRefusedWithAccessDenied()
+    public async Task ChangePlan_ReferenceTheHostNeverGot_MovesTheDropletOfTheServiceTag()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142", "off", serviceId: 42);
+        Harness.Cloud.AddDroplet("web-0900", "off", serviceId: 7);
+
+        var context = PlanWithoutReference("s-2vcpu-4gb");
+
+        var result = await Harness.Provider.ChangePlanAsync(context, CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Equal("s-2vcpu-4gb", droplet.SizeSlug);
+    }
+
+    /// <summary>
+    /// A service without a reference and without a tagged droplet is not found.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_ReferenceTheHostNeverGotAndNoTaggedDroplet_IsNotFound()
+    {
+        Harness.Cloud.AddDroplet("web-0900", "off", serviceId: 7);
+
+        var context = PlanWithoutReference("s-2vcpu-4gb");
+
+        var result = await Harness.Provider.ChangePlanAsync(context, CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.NotFound, result.Outcome);
+    }
+
+    /// <summary>
+    /// Two droplets that carry the tag of one service cannot be told apart, so the change is thrown, not guessed.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_ReferenceTheHostNeverGotAndTwoTaggedDroplets_Throws()
+    {
+        Harness.Cloud.AddDroplet("web-0142", "off", serviceId: 42);
+        Harness.Cloud.AddDroplet("web-0143", "off", serviceId: 42);
+
+        var thrown = await Assert.ThrowsAsync<DigitalOceanApiException>(
+            () => Harness.Provider.ChangePlanAsync(PlanWithoutReference("s-2vcpu-4gb"), CancellationToken.None));
+
+        Assert.Equal(DigitalOceanApiFailureKind.InvalidAnswer, thrown.Kind);
+    }
+
+    /// <summary>
+    /// A droplet held for another change is not moved yet: the call throws with the busy kind so the host retries.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_LockedDroplet_ThrowsAsBusy()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142");
-        droplet.Tags.Add(SuspendedTag);
+        droplet.Locked = true;
 
-        var result = await Harness.Provider.ResetRootPasswordAsync(Reset(droplet), CancellationToken.None);
+        var thrown = await Assert.ThrowsAsync<DigitalOceanApiException>(
+            () => Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None));
 
-        Assert.Equal(PanelRefusalReason.AccessDenied, result.Reason);
-        Assert.Empty(Harness.Cloud.ActionTypesPosted(droplet.Id));
+        Assert.Equal(DigitalOceanApiFailureKind.Busy, thrown.Kind);
+        Assert.Null(thrown.HttpStatus);
     }
 
     /// <summary>
@@ -450,7 +562,7 @@ public sealed class DigitalOceanLifecycleTests
             .Where(request => request.Method == HttpMethod.Post)
             .Select(request => request.Body)
             .ToArray();
-        Assert.Equal(["""{"type":"power_off"}""", """{"type":"power_on"}"""], bodies);
+        Assert.Equal(["""{"type":"shutdown"}""", """{"type":"power_on"}"""], bodies);
         Assert.DoesNotContain(FakeDigitalOcean.Token, string.Concat(bodies), StringComparison.Ordinal);
     }
 }

@@ -6,8 +6,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Architecture;
 /// <summary>
 /// Pins the layer rules of the plugin: Domain depends on nothing of ours, Application depends on Domain and its own
 /// ports, and only Infrastructure knows the outside world. The one exception is the entry point, which composes the
-/// layers. The check reads the signatures and local variables of every member through reflection, private
-/// ones included.
+/// layers. The check reads the signatures and local variables of every member through reflection, private ones too.
 /// </summary>
 public sealed class LayerDependencyTests
 {
@@ -200,8 +199,8 @@ public sealed class LayerDependencyTests
     }
 
     /// <summary>
-    /// Collects the types a type mentions: base type, interfaces, fields, properties, method and constructor
-    /// signatures and locals.
+    /// Collects the types a type mentions: base type, interfaces, fields, properties, method and constructor signatures
+    /// and locals.
     /// </summary>
     /// <param name="type">The type.</param>
     /// <returns>The mentioned types, generic arguments and element types unwrapped.</returns>

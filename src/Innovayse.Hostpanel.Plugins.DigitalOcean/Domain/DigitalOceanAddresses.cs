@@ -7,7 +7,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 /// Reads the addresses of a droplet. DigitalOcean lists them as text; the plugin hands one on only when it parses as an
 /// address of the family it is meant for, so a malformed member never reaches the host as an address.
 /// </summary>
-public static class DigitalOceanAddresses
+internal static class DigitalOceanAddresses
 {
     /// <summary>
     /// The network type of an address that is reachable from the internet, as DigitalOcean words it.
@@ -43,8 +43,7 @@ public static class DigitalOceanAddresses
     /// </summary>
     /// <param name="text">The <c>ip_address</c> member of an IPv6 network, or <see langword="null"/>.</param>
     /// <returns>
-    /// The address in its shortest form, or <see langword="null"/> when the text is not an IPv6 address or carries
-    /// a scope.
+    /// The address in its shortest form, or <see langword="null"/> when the text is not an IPv6 address or has a scope.
     /// </returns>
     public static string? Ipv6(string? text)
     {

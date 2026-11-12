@@ -3,16 +3,17 @@ using Hostpanel.Sdk.Plugins.Provisioning;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
 using Microsoft.Extensions.Logging;
 
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Application;
 
 /// <summary>
 /// Start, stop, reboot, suspend and unsuspend. Every operation reads the droplet first and acts only when its state is
-/// not already the wanted one, so a repeat is a success. DigitalOcean has no suspension: a suspended droplet is powered
-/// off (a hard power off) and carries the <see cref="DigitalOceanTags.Suspended"/> tag, and a start, a reboot, a plan
-/// change, a rebuild, a password reset and a console are refused for it until the tag is removed. The tag is written
-/// before the power off, so a client cannot start a droplet between the two steps.
+/// not already the wanted one, so a repeat is a success. A power off asks the system to shut down and cuts the power
+/// only when that does not end. DigitalOcean has no suspension: a suspended droplet is powered off and carries the
+/// <see cref="DigitalOceanTags.Suspended"/> tag, and a start, a reboot and a plan change are refused for it until the
+/// tag is removed. The tag is written before the power off, so a client cannot start a droplet between the two steps.
 /// </summary>
 internal sealed class DigitalOceanPowerOperations
 {
@@ -40,6 +41,9 @@ internal sealed class DigitalOceanPowerOperations
     /// <c>AlreadyApplied</c> for a running droplet, <c>AccessDenied</c> for a suspended one, otherwise the outcome of
     /// the power on.
     /// </returns>
+    /// <exception cref="DigitalOceanApiException">
+    /// The droplet is busy, or the platform answered something that leaves the outcome unknown.
+    /// </exception>
     public async Task<PanelActionResult> StartAsync(IDigitalOceanApi api, PanelService service, CancellationToken ct)
     {
         var loaded = await DigitalOceanDropletAccess.LoadAsync(api, service, ct);
@@ -76,6 +80,9 @@ internal sealed class DigitalOceanPowerOperations
     /// <param name="service">The service and its droplet.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns><c>AlreadyApplied</c> for a droplet that is off, otherwise the outcome of the power off.</returns>
+    /// <exception cref="DigitalOceanApiException">
+    /// The droplet is busy, or the platform answered something that leaves the outcome unknown.
+    /// </exception>
     public async Task<PanelActionResult> StopAsync(IDigitalOceanApi api, PanelService service, CancellationToken ct)
     {
         var loaded = await DigitalOceanDropletAccess.LoadAsync(api, service, ct);
@@ -110,6 +117,9 @@ internal sealed class DigitalOceanPowerOperations
     /// <c>AccessDenied</c> for a suspended droplet, <c>Other</c> for a droplet that is off (it is started, not
     /// restarted), otherwise the outcome of the reboot.
     /// </returns>
+    /// <exception cref="DigitalOceanApiException">
+    /// The droplet is busy, or the platform answered something that leaves the outcome unknown.
+    /// </exception>
     public async Task<PanelActionResult> RebootAsync(IDigitalOceanApi api, PanelService service, CancellationToken ct)
     {
         var loaded = await DigitalOceanDropletAccess.LoadAsync(api, service, ct);
@@ -149,6 +159,9 @@ internal sealed class DigitalOceanPowerOperations
     /// <c>AlreadyApplied</c> for a droplet that is tagged and off, otherwise <c>Succeeded</c> once both steps are
     /// in place.
     /// </returns>
+    /// <exception cref="DigitalOceanApiException">
+    /// The droplet is busy, or the platform answered something that leaves the outcome unknown.
+    /// </exception>
     public async Task<PanelActionResult> SuspendAsync(IDigitalOceanApi api, PanelService service, CancellationToken ct)
     {
         var loaded = await DigitalOceanDropletAccess.LoadAsync(api, service, ct);
@@ -199,6 +212,9 @@ internal sealed class DigitalOceanPowerOperations
     /// <returns>
     /// <c>AlreadyApplied</c> for a droplet that is not tagged, otherwise the outcome of removing the tag.
     /// </returns>
+    /// <exception cref="DigitalOceanApiException">
+    /// The droplet is busy, or the platform answered something that leaves the outcome unknown.
+    /// </exception>
     public async Task<PanelActionResult> UnsuspendAsync(
         IDigitalOceanApi api,
         PanelService service,

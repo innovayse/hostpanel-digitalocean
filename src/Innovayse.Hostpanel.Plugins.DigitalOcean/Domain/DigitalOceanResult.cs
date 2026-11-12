@@ -6,7 +6,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 /// How DigitalOcean answered a call that returns nothing: it did it, or it gave a clear, final refusal.
 /// </summary>
 /// <param name="Failure">Why the platform refused, or <see langword="null"/> when the call succeeded.</param>
-public sealed record DigitalOceanResult(DigitalOceanFailure? Failure)
+internal sealed record DigitalOceanResult(DigitalOceanFailure? Failure)
 {
     /// <summary>
     /// Builds the answer for a call that succeeded.

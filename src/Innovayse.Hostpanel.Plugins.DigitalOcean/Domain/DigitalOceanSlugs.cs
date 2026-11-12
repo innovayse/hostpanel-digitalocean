@@ -5,7 +5,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 /// letters, digits and hyphens, so a slug can never change the path of a request or add an argument to it. Anything
 /// else is refused before a request is sent.
 /// </summary>
-public static class DigitalOceanSlugs
+internal static class DigitalOceanSlugs
 {
     /// <summary>
     /// The most characters a slug may have.

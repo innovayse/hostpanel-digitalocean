@@ -40,10 +40,16 @@ creates the plugin and the plugin has to compose itself. `Architecture/LayerDepe
 
 - **Never carry the host's assemblies.** The SDK is referenced with `ExcludeAssets="runtime"`: the host already loads it.
 - **Reach the platform only through `IPanelTransport`.** The plugin never creates its own `HttpClient`.
+- **Send the token to `api.digitalocean.com` on port 443 over HTTPS and nowhere else.** A server record that names another
+  host or port, or no SSL, gets no endpoint and no request. An answer whose final request, after redirects, went to
+  another address is thrown.
 - **Never log or report the token or a root password, and never put one in an address.** The root password reaches the
   platform only inside the body of a create.
 - **Refusals, missing droplets and unsupported operations are outcomes**, never exceptions. Throw only when the result is
   unknown (a rate limit, a server error, a busy droplet, a timeout, an answer that is too large), so the host retries.
+  The exception carries a `Kind` and the HTTP status, never the body.
+- **Never report a password as set when it was not.** DigitalOcean can apply a root password only in the first boot
+  configuration of a create, so a rebuild and a root password reset are `NotSupported`.
 - **A refusal is decided from the HTTP status and the platform's error id only**, never from its message text.
 - **Every call has a deadline and a limit on the bytes it reads.**
 - **Every operation is idempotent**, as the SDK contract states. A create is keyed on the droplet name and the tag of the

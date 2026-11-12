@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Http;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
@@ -12,9 +14,10 @@ using Microsoft.Extensions.Logging;
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure;
 
 /// <summary>
-/// Sends one call on the client the host's transport provides and reads its answer. Each call has a deadline and reads
-/// at most a limited number of bytes (see <see cref="DigitalOceanRequestLimits"/>). An answer must come from the
-/// address the call was sent to, also after redirects. A success is the JSON the caller asked for, or exactly HTTP 204
+/// Sends one call on the client the host's transport provides and reads its answer. The headers and the body of an
+/// answer each have a deadline, and the body is read up to a limited number of bytes (see
+/// <see cref="DigitalOceanRequestLimits"/>), both by <see cref="PluginHttp"/>. An answer must come from the address
+/// the call was sent to, also after redirects. A success is the JSON the caller asked for, or exactly HTTP 204
 /// for a call that carries no body. An error answer is decided from its HTTP status and its short id alone (see
 /// <see cref="DigitalOceanErrors.Classify"/>): a clear, final refusal comes back as a failure, everything else (a rate
 /// limit, a server error, a body that is not the platform's JSON, a call that is too slow, a platform that cannot be
@@ -42,7 +45,12 @@ internal sealed class DigitalOceanSender
     /// <summary>
     /// The client from the host's transport; the host owns its connection pool.
     /// </summary>
-    private readonly HttpClient _http;
+    private readonly HttpClient _client;
+
+    /// <summary>
+    /// Sends a request under a deadline and reads a body up to a limit.
+    /// </summary>
+    private readonly PluginHttp _http;
 
     /// <summary>
     /// Where the API answers and the token the requests are signed with.
@@ -53,11 +61,6 @@ internal sealed class DigitalOceanSender
     /// How large an answer may be and how long a call may take.
     /// </summary>
     private readonly DigitalOceanRequestLimits _limits;
-
-    /// <summary>
-    /// The clock the deadline of a call is measured on, so a test does not wait for it.
-    /// </summary>
-    private readonly TimeProvider _time;
 
     /// <summary>
     /// Structured logger; it never receives the token, a name or the platform's text.
@@ -79,10 +82,10 @@ internal sealed class DigitalOceanSender
         TimeProvider time,
         ILogger logger)
     {
-        _http = http;
+        _client = http;
+        _http = new PluginHttp(time);
         _endpoint = endpoint;
         _limits = limits;
-        _time = time;
         _logger = logger;
     }
 
@@ -168,7 +171,7 @@ internal sealed class DigitalOceanSender
     }
 
     /// <summary>
-    /// Sends a call under its deadline.
+    /// Sends a call under its deadline and classifies the answer.
     /// </summary>
     /// <param name="call">The call.</param>
     /// <param name="readBody">Whether the body of a success is read.</param>
@@ -180,49 +183,6 @@ internal sealed class DigitalOceanSender
     /// </exception>
     private async Task<DigitalOceanAnswer> ExchangeAsync(DigitalOceanCall call, bool readBody, CancellationToken ct)
     {
-        using var deadline = new CancellationTokenSource(_limits.Timeout, _time);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
-        try
-        {
-            return await ExchangeUnderDeadlineAsync(call, readBody, linked.Token);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            throw new DigitalOceanApiException(
-                DigitalOceanApiFailureKind.TimedOut,
-                call.Operation,
-                "the platform did not answer in time");
-        }
-        catch (Exception exception) when (exception is HttpRequestException or IOException)
-        {
-            // The message and the inner exceptions of a transport fault name the host and the port, so none is kept and
-            // only the type of the fault is logged.
-            _logger.LogWarning(
-                "DigitalOcean {Operation} could not reach the platform ({Reason}).",
-                call.Operation,
-                exception.GetType().Name);
-            throw new DigitalOceanApiException(
-                DigitalOceanApiFailureKind.Unreachable,
-                call.Operation,
-                "the platform could not be reached");
-        }
-    }
-
-    /// <summary>
-    /// Sends a call and classifies the answer.
-    /// </summary>
-    /// <param name="call">The call.</param>
-    /// <param name="readBody">Whether the body of a success is read.</param>
-    /// <param name="ct">Cancellation token that carries the deadline.</param>
-    /// <returns>The success or the clear, final refusal.</returns>
-    /// <exception cref="DigitalOceanApiException">
-    /// The platform answered something that leaves the outcome unknown.
-    /// </exception>
-    private async Task<DigitalOceanAnswer> ExchangeUnderDeadlineAsync(
-        DigitalOceanCall call,
-        bool readBody,
-        CancellationToken ct)
-    {
         using var message = new HttpRequestMessage(call.Method, _endpoint.Resolve(call.Path, call.Query));
         message.Headers.Authorization = _endpoint.Authorization();
         message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(JsonMediaType));
@@ -231,20 +191,58 @@ internal sealed class DigitalOceanSender
             message.Content = JsonContent.Create(body, body.GetType(), null, Json);
         }
 
-        using var response = await _http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
-        var status = (int)response.StatusCode;
-        RequireDigitalOcean(call, response, status);
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(_client, message, _limits.Timeout, ct);
+        }
+        catch (PluginHttpException exception)
+        {
+            throw Translate(call, null, exception);
+        }
+
+        using (response)
+        {
+            var status = (int)response.StatusCode;
+            try
+            {
+                PluginHttp.EnsureFinalHost(response, _endpoint.BaseAddress);
+                return await ClassifyAsync(call, response, status, readBody, ct);
+            }
+            catch (PluginHttpException exception)
+            {
+                throw Translate(call, status, exception);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Classifies an answer that came from the DigitalOcean address: a success, a clear and final refusal, or an
+    /// outcome that is unknown.
+    /// </summary>
+    /// <param name="call">The call.</param>
+    /// <param name="response">The answer, whose headers have been read.</param>
+    /// <param name="status">The HTTP status.</param>
+    /// <param name="readBody">Whether the body of a success is read.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The success or the clear, final refusal.</returns>
+    /// <exception cref="DigitalOceanApiException">
+    /// The platform answered something that leaves the outcome unknown.
+    /// </exception>
+    /// <exception cref="PluginHttpException">The body is too large, arrives too slowly or breaks off.</exception>
+    private async Task<DigitalOceanAnswer> ClassifyAsync(
+        DigitalOceanCall call,
+        HttpResponseMessage response,
+        int status,
+        bool readBody,
+        CancellationToken ct)
+    {
         if (response.IsSuccessStatusCode)
         {
             return await ReadSuccessAsync(call, response, status, readBody, ct);
         }
 
-        var errorText = await DigitalOceanBodyReader.ReadAsync(
-            response,
-            call.Operation,
-            status,
-            _limits.MaxResponseBytes,
-            ct);
+        var errorText = await _http.ReadBoundedAsync(response, _limits.MaxResponseBytes, _limits.Timeout, ct);
         var errorId = ReadErrorId(errorText);
         if (DigitalOceanErrors.Classify(status, errorId, call.InvalidInputIsFinal) is { } failure)
         {
@@ -267,11 +265,12 @@ internal sealed class DigitalOceanSender
     /// <param name="response">The answer, whose headers have been read.</param>
     /// <param name="status">The HTTP status.</param>
     /// <param name="readBody">Whether the call expects a body.</param>
-    /// <param name="ct">Cancellation token that carries the deadline.</param>
+    /// <param name="ct">Cancellation token.</param>
     /// <returns>The success.</returns>
     /// <exception cref="DigitalOceanApiException">
-    /// A call that expects no body was answered with anything but HTTP 204, or the body is too large.
+    /// A call that expects no body was answered with anything but HTTP 204.
     /// </exception>
+    /// <exception cref="PluginHttpException">The body is too large, arrives too slowly or breaks off.</exception>
     private async Task<DigitalOceanAnswer> ReadSuccessAsync(
         DigitalOceanCall call,
         HttpResponseMessage response,
@@ -281,12 +280,7 @@ internal sealed class DigitalOceanSender
     {
         if (readBody)
         {
-            var text = await DigitalOceanBodyReader.ReadAsync(
-                response,
-                call.Operation,
-                status,
-                _limits.MaxResponseBytes,
-                ct);
+            var text = await _http.ReadBoundedAsync(response, _limits.MaxResponseBytes, _limits.Timeout, ct);
             return new DigitalOceanAnswer(status, text, null);
         }
 
@@ -303,30 +297,63 @@ internal sealed class DigitalOceanSender
     }
 
     /// <summary>
-    /// Makes sure the answer came from the DigitalOcean address, also when the client followed a redirect on the way.
+    /// Turns a fault of the HTTP helper into the plugin's own exception. This is the one place the faults are mapped.
     /// </summary>
     /// <param name="call">The call.</param>
-    /// <param name="response">The answer.</param>
-    /// <param name="status">The HTTP status.</param>
-    /// <exception cref="DigitalOceanApiException">
-    /// The request that was finally answered went to another address.
-    /// </exception>
-    private void RequireDigitalOcean(DigitalOceanCall call, HttpResponseMessage response, int status)
+    /// <param name="status">The HTTP status, or <see langword="null"/> when no answer had arrived.</param>
+    /// <param name="exception">The fault; it holds no address, and only its kind is logged.</param>
+    /// <returns>The exception to throw.</returns>
+    private DigitalOceanApiException Translate(DigitalOceanCall call, int? status, PluginHttpException exception)
     {
-        var answered = response.RequestMessage?.RequestUri;
-        if (answered is not null
-            && Uri.Compare(
-                answered,
-                _endpoint.BaseAddress,
-                UriComponents.SchemeAndServer,
-                UriFormat.UriEscaped,
-                StringComparison.OrdinalIgnoreCase) != 0)
+        switch (exception.Fault)
         {
-            throw new DigitalOceanApiException(
-                DigitalOceanApiFailureKind.InvalidAnswer,
-                call.Operation,
-                status,
-                "the answer came from another address");
+            case PluginHttpFault.TooLarge:
+                return Refuse(
+                    DigitalOceanApiFailureKind.TooLarge,
+                    call,
+                    status,
+                    "the answer is larger than the plugin reads");
+            case PluginHttpFault.UnexpectedHost:
+                return Refuse(
+                    DigitalOceanApiFailureKind.InvalidAnswer,
+                    call,
+                    status,
+                    "the answer came from another address");
+            case PluginHttpFault.TimedOut:
+                return new DigitalOceanApiException(
+                    DigitalOceanApiFailureKind.TimedOut,
+                    call.Operation,
+                    "the platform did not answer in time");
+            case PluginHttpFault.Transport:
+                _logger.LogWarning(
+                    "DigitalOcean {Operation} could not reach the platform ({Reason}).",
+                    call.Operation,
+                    exception.Fault);
+                return new DigitalOceanApiException(
+                    DigitalOceanApiFailureKind.Unreachable,
+                    call.Operation,
+                    "the platform could not be reached");
+            default:
+                throw new InvalidOperationException("Unknown HTTP fault.");
         }
+    }
+
+    /// <summary>
+    /// Builds the exception for a fault that concerns an answer, naming its HTTP status when there is one.
+    /// </summary>
+    /// <param name="kind">The failure kind.</param>
+    /// <param name="call">The call.</param>
+    /// <param name="status">The HTTP status, or <see langword="null"/>.</param>
+    /// <param name="problem">The short problem.</param>
+    /// <returns>The exception.</returns>
+    private static DigitalOceanApiException Refuse(
+        DigitalOceanApiFailureKind kind,
+        DigitalOceanCall call,
+        int? status,
+        string problem)
+    {
+        return status is { } code
+            ? new DigitalOceanApiException(kind, call.Operation, code, problem)
+            : new DigitalOceanApiException(kind, call.Operation, problem);
     }
 }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
+using Hostpanel.Sdk.Plugins.Http;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
@@ -939,5 +940,17 @@ public sealed class DigitalOceanApiClientTests
 
         Assert.Equal(DigitalOceanApiFailureKind.TimedOut, thrown.Kind);
         Assert.DoesNotContain("power_off", Cloud.ActionTypesPosted(droplet.Id));
+    }
+
+    /// <summary>
+    /// The plugin reads a 3xx answer as it is and never follows it, so it relies on a client that does not follow
+    /// redirects; the SDK contract proves that the kind of client a host hands out returns the redirect untouched.
+    /// </summary>
+    /// <returns>A task that finishes when the check has run.</returns>
+    [Fact]
+    public async Task Transport_Client_DoesNotFollowARedirect()
+    {
+        await PluginHttpContract.AssertRedirectIsNotFollowedAsync(
+            () => new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }));
     }
 }

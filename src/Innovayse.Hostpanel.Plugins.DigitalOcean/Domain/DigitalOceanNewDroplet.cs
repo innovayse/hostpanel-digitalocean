@@ -1,4 +1,5 @@
 using System.Text;
+using Hostpanel.Sdk.Plugins.Diagnostics;
 
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 
@@ -25,11 +26,6 @@ internal sealed record DigitalOceanNewDroplet(
     string UserData)
 {
     /// <summary>
-    /// The text that stands for a secret in a printed record.
-    /// </summary>
-    private const string Mask = "***";
-
-    /// <summary>
     /// Prints the record without its secret member, so the generated <c>ToString</c> never reveals it.
     /// </summary>
     /// <param name="builder">The builder the generated <c>ToString</c> is assembling.</param>
@@ -41,7 +37,7 @@ internal sealed record DigitalOceanNewDroplet(
         builder.Append(", SizeSlug = ").Append(SizeSlug);
         builder.Append(", ImageSlug = ").Append(ImageSlug);
         builder.Append(", ServiceId = ").Append(ServiceId);
-        builder.Append(", UserData = ").Append(Mask);
+        builder.Append(", UserData = ").Append(SecretMask.Text);
         return true;
     }
 }

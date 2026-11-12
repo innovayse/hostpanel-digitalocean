@@ -112,21 +112,22 @@ public sealed class DigitalOceanErrorsTests
 
     /// <summary>
     /// An answer that is not a clear, final refusal tells its kind from its status alone: 429 is a rate limit, 500 and
-    /// above a server error, anything else an answer the plugin does not know.
+    /// above a server error, anything else an answer the plugin does not know. The kind is passed by name, because it
+    /// is internal to the plugin and a public test method cannot take it as a parameter.
     /// </summary>
     /// <param name="status">The HTTP status.</param>
-    /// <param name="expected">The kind.</param>
+    /// <param name="expectedName">The name of the <see cref="DigitalOceanApiFailureKind"/> expected.</param>
     [Theory]
-    [InlineData(429, DigitalOceanApiFailureKind.RateLimited)]
-    [InlineData(500, DigitalOceanApiFailureKind.ServerError)]
-    [InlineData(503, DigitalOceanApiFailureKind.ServerError)]
-    [InlineData(599, DigitalOceanApiFailureKind.ServerError)]
-    [InlineData(400, DigitalOceanApiFailureKind.InvalidAnswer)]
-    [InlineData(409, DigitalOceanApiFailureKind.InvalidAnswer)]
-    [InlineData(499, DigitalOceanApiFailureKind.InvalidAnswer)]
-    public void KindOf_Status_TellsTheKind(int status, DigitalOceanApiFailureKind expected)
+    [InlineData(429, nameof(DigitalOceanApiFailureKind.RateLimited))]
+    [InlineData(500, nameof(DigitalOceanApiFailureKind.ServerError))]
+    [InlineData(503, nameof(DigitalOceanApiFailureKind.ServerError))]
+    [InlineData(599, nameof(DigitalOceanApiFailureKind.ServerError))]
+    [InlineData(400, nameof(DigitalOceanApiFailureKind.InvalidAnswer))]
+    [InlineData(409, nameof(DigitalOceanApiFailureKind.InvalidAnswer))]
+    [InlineData(499, nameof(DigitalOceanApiFailureKind.InvalidAnswer))]
+    public void KindOf_Status_TellsTheKind(int status, string expectedName)
     {
-        Assert.Equal(expected, DigitalOceanErrors.KindOf(status));
+        Assert.Equal(Enum.Parse<DigitalOceanApiFailureKind>(expectedName), DigitalOceanErrors.KindOf(status));
     }
 
     /// <summary>

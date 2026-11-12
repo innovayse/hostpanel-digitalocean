@@ -15,7 +15,7 @@ A change is finished when its tests exist and pass. Tests are written with the c
 | `Domain/` | every rule and value type: droplet names, slugs, sizes, addresses, tags, error classification | nothing, pure |
 | `Application/` | the provider through its public surface, including the `VirtualServerContract` checks of the SDK | a fake DigitalOcean API behind a fake `IPanelTransport` |
 | `Infrastructure/` | the API client and the action waiter: addresses, authentication, what a failure reveals | the same fake platform |
-| `Architecture/` | the layer rules as assertions | the compiled assembly |
+| `Architecture/` | the layer rules and the public surface, as assertions | the compiled assembly |
 | root | manifest and release metadata tests | the manifest as written in the repository |
 
 Test names are `Method_Scenario_Expectation`. Every test class and method carries an XML summary, and every test class is

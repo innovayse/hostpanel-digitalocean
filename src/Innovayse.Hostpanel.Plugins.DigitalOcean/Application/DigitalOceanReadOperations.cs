@@ -186,9 +186,12 @@ internal sealed class DigitalOceanReadOperations
     /// Tells whether an exception means the platform could not be reached or did not answer usefully.
     /// </summary>
     /// <param name="exception">The exception.</param>
-    /// <returns><see langword="true"/> for a transport failure, a platform fault or a timeout.</returns>
+    /// <returns>
+    /// <see langword="true"/> for a failure the plugin threw, a platform that could not be reached included, or a
+    /// timeout.
+    /// </returns>
     private static bool IsUnreachable(Exception exception)
     {
-        return exception is HttpRequestException or DigitalOceanApiException or OperationCanceledException;
+        return exception is DigitalOceanApiException or OperationCanceledException;
     }
 }

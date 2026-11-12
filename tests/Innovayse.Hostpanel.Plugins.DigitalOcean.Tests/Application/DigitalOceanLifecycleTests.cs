@@ -121,14 +121,13 @@ public sealed class DigitalOceanLifecycleTests
 
     /// <summary>
     /// A create that ended before its answer reached the host left a droplet and no reference. A terminate looks for
-    /// the droplets that carry the tag of the service and deletes every one of them, because they bill, and leaves the
-    /// droplets of other services alone.
+    /// the droplet that carries the tag of the service and deletes it, because it bills, and leaves the droplets of
+    /// other services alone.
     /// </summary>
     [Fact]
-    public async Task Terminate_ReferenceTheHostNeverGot_DeletesTheDropletsOfTheServiceTag()
+    public async Task Terminate_ReferenceTheHostNeverGot_DeletesTheDropletOfTheServiceTag()
     {
         Harness.Cloud.AddDroplet("web-0142", serviceId: 42);
-        Harness.Cloud.AddDroplet("web-0143", serviceId: 42);
         var other = Harness.Cloud.AddDroplet("web-0900", serviceId: 7);
 
         var result = await Harness.Provider.TerminateServerAsync(
@@ -137,6 +136,26 @@ public sealed class DigitalOceanLifecycleTests
 
         Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
         Assert.Equal(other.Id, Assert.Single(Harness.Cloud.Droplets.Keys));
+    }
+
+    /// <summary>
+    /// Two droplets that carry the tag of one service cannot be told apart, so a terminate without a reference throws
+    /// as every other read of such a service does, and deletes neither.
+    /// </summary>
+    [Fact]
+    public async Task Terminate_ReferenceTheHostNeverGotAndTwoTaggedDroplets_ThrowsAndDeletesNothing()
+    {
+        Harness.Cloud.AddDroplet("web-0142", serviceId: 42);
+        Harness.Cloud.AddDroplet("web-0143", serviceId: 42);
+
+        var thrown = await Assert.ThrowsAsync<DigitalOceanApiException>(
+            () => Harness.Provider.TerminateServerAsync(
+                Terminate(ProviderHarness.Service(null)),
+                CancellationToken.None));
+
+        Assert.Equal(DigitalOceanApiFailureKind.InvalidAnswer, thrown.Kind);
+        Assert.Equal(2, Harness.Cloud.Droplets.Count);
+        Assert.DoesNotContain(Harness.Cloud.Requests, request => request.Method == HttpMethod.Delete);
     }
 
     /// <summary>
@@ -440,6 +459,91 @@ public sealed class DigitalOceanLifecycleTests
         Assert.Equal("s-2vcpu-4gb", droplet.SizeSlug);
         Assert.Equal("active", droplet.Status);
         Assert.DoesNotContain(WasRunningTag, droplet.Tags);
+    }
+
+    /// <summary>
+    /// A resize the platform refuses outright is final, as a retry would meet the same refusal: the droplet that was
+    /// powered off for it is started again, the mark is taken off, and the refusal is the answer.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_ResizeRefused_StartsTheDropletAgainUnmarksItAndAnswersTheRefusal()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142");
+        Harness.Cloud.Override = request => request.Body.Contains("\"resize\"", StringComparison.Ordinal)
+            ? FakeDigitalOcean.Error(HttpStatusCode.Forbidden, "forbidden")
+            : null;
+
+        var result = await Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Refused, result.Outcome);
+        Assert.Equal(PanelRefusalReason.AccessDenied, result.Reason);
+        Assert.Equal("s-1vcpu-2gb", droplet.SizeSlug);
+        Assert.Equal("active", droplet.Status);
+        Assert.DoesNotContain(WasRunningTag, droplet.Tags);
+        Assert.Equal(["shutdown", "resize", "power_on"], Harness.Cloud.ActionTypesPosted(droplet.Id));
+    }
+
+    /// <summary>
+    /// A power off the platform refuses outright leaves the droplet running, so nothing is powered on: the mark is
+    /// taken off and the refusal is the answer.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_PowerOffRefused_UnmarksTheRunningDropletAndAnswersTheRefusal()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142");
+        Harness.Cloud.Override = request => request.Body.Contains("shutdown", StringComparison.Ordinal)
+            ? FakeDigitalOcean.Error(HttpStatusCode.Forbidden, "forbidden")
+            : null;
+
+        var result = await Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Refused, result.Outcome);
+        Assert.Equal(PanelRefusalReason.AccessDenied, result.Reason);
+        Assert.Equal("s-1vcpu-2gb", droplet.SizeSlug);
+        Assert.Equal("active", droplet.Status);
+        Assert.DoesNotContain(WasRunningTag, droplet.Tags);
+        Assert.Equal(["shutdown"], Harness.Cloud.ActionTypesPosted(droplet.Id));
+    }
+
+    /// <summary>
+    /// A refused resize whose droplet cannot be started again answers the failure of that step, not the refusal of the
+    /// resize, and the mark stays so a retry can still start the droplet.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_ResizeRefusedAndPowerOnRefused_AnswersThePowerOnAndKeepsTheMark()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142");
+        Harness.Cloud.Override = request => request.Body.Contains("\"resize\"", StringComparison.Ordinal)
+            ? FakeDigitalOcean.Error(HttpStatusCode.Forbidden, "forbidden")
+            : request.Body.Contains("power_on", StringComparison.Ordinal)
+                ? FakeDigitalOcean.Error(HttpStatusCode.NotFound, "not_found")
+                : null;
+
+        var result = await Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.NotFound, result.Outcome);
+        Assert.Equal("off", droplet.Status);
+        Assert.Contains(WasRunningTag, droplet.Tags);
+    }
+
+    /// <summary>
+    /// A refused resize whose mark cannot be taken off answers the failure of that step, not the refusal of the resize.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_ResizeRefusedAndUnmarkRefused_AnswersTheUnmarkFailure()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142");
+        Harness.Cloud.Override = request => request.Body.Contains("\"resize\"", StringComparison.Ordinal)
+            ? FakeDigitalOcean.Error(HttpStatusCode.Forbidden, "forbidden")
+            : request.Method == HttpMethod.Delete
+                ? FakeDigitalOcean.Error(HttpStatusCode.NotFound, "not_found")
+                : null;
+
+        var result = await Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.NotFound, result.Outcome);
+        Assert.Equal("active", droplet.Status);
+        Assert.Contains(WasRunningTag, droplet.Tags);
     }
 
     /// <summary>

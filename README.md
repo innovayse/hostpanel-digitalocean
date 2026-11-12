@@ -24,12 +24,12 @@ by its slug (for example `s-1vcpu-2gb`), and an image is a distribution image, n
 |---|---|---|
 | Create | `GET /droplets?tag_name=`, `GET /sizes`, `GET /images/{slug}`, `POST /droplets` | Keyed on the droplet name and the tag `hostpanel-service-<service id>`. A droplet the service tagged that holds the name is the earlier attempt: `AlreadyApplied` with its reference, once the platform has finished creating it. DigitalOcean keeps no name unique, so another droplet with the same name does not stop the create. The size and the image are looked up first (`PackageUnknown`, `ImageUnknown`). The call waits for the create action and reads the droplet again for its addresses. The root password and an SSH key reach the droplet in its first boot configuration (cloud-init user data). |
 | Start | `power_on` action | The droplet is read first; one already running is `AlreadyApplied`. A droplet that is new, locked or archived makes the call throw so the host retries. |
-| Stop | `shutdown` action, then `power_off` | The system is asked to shut down and the call waits up to a minute for it. If the shutdown errors or does not end, the power is cut with a `power_off` action. A droplet that is already off is `AlreadyApplied`. |
+| Stop | `shutdown` action, then `power_off` | The system is asked to shut down and the call waits up to a minute for it. If the shutdown action errors or does not end within that minute, the power is cut with a `power_off` action; a call that times out, cannot reach the platform or cannot read the action leaves the outcome unknown and throws. A droplet that is already off is `AlreadyApplied`. |
 | Reboot | `reboot` action | A soft reboot. A stopped droplet is refused (`Other`). |
 | Suspend, unsuspend | `POST` and `DELETE /tags/hostpanel-suspended/resources`, `shutdown` and `power_off` actions | DigitalOcean has no suspension. Suspend puts the tag `hostpanel-suspended` on the droplet first (creating the tag when the account does not know it), then powers the droplet off as a stop does. Start, reboot and plan change are refused with `AccessDenied` while the tag is on. Unsuspend takes the tag off and does not start the droplet. |
-| Terminate | `DELETE /droplets/{id}` | Really deletes the droplet, because DigitalOcean bills it by the hour until it is deleted. Only the platform's own `404` with the error id `not_found` counts as already gone (`AlreadyApplied`). A reference the plugin never issued names no droplet and is `AlreadyApplied` without a request. When the host never got a reference, because a create ended before its answer arrived, the droplets that carry the tag of the service are listed and every one is deleted before `AlreadyApplied` is answered. |
+| Terminate | `DELETE /droplets/{id}` | Really deletes the droplet, because DigitalOcean bills it by the hour until it is deleted. Only the platform's own `404` with the error id `not_found` counts as already gone (`AlreadyApplied`). A reference the plugin never issued names no droplet and is `AlreadyApplied` without a request. When the host never got a reference, because a create ended before its answer arrived, the droplets that carry the tag of the service are listed: one is deleted, none is `AlreadyApplied`, and more than one makes the call throw with nothing deleted, as every other operation does. |
 | Rebuild | none | `NotSupported` for a droplet that exists (`NotFound` for one that does not). The rebuild action takes no first boot configuration, so the password the host sends cannot be applied, and the plugin does not pretend. |
-| Change plan | `shutdown` and `power_off`, `resize` with `disk: true`, `power_on` actions, tag `hostpanel-was-running` | The disk grows to the size of the new plan, which cannot be undone, so a plan with a smaller disk than the droplet has is refused. A running droplet is tagged `hostpanel-was-running` before it is powered off and the tag is taken off after it is powered on, so a retry after an interruption, also one that finds the droplet already on the new size, still starts it again. A droplet that was off stays off. A service the host has no reference for is found by its service tag. |
+| Change plan | `shutdown` and `power_off`, `resize` with `disk: true`, `power_on` actions, tag `hostpanel-was-running` | The disk grows to the size of the new plan, which cannot be undone, so a plan with a smaller disk than the droplet has is refused. A running droplet is tagged `hostpanel-was-running` before it is powered off and the tag is taken off after it is powered on, so a retry after an interruption, also one that finds the droplet already on the new size, still starts it again. A droplet that was off stays off. When the platform refuses the power off or the resize outright, the droplet is powered on again if it was running and stopped, the tag is taken off, and the refusal is the answer; if putting it back is itself refused, the tag stays and that refusal is the answer. A service the host has no reference for is found by its service tag. |
 | Reset root password | none | `NotSupported` for a droplet that exists. The password reset action mails a generated password to the account owner and cannot set the one the host sends. |
 | Console | none | DigitalOcean offers no console session over its API: `NotSupported`. |
 | Usage | `GET /droplets/{id}` | Power state, and the memory and disk of the size, in bytes. No processor load, no figure in use and no traffic. |
@@ -46,11 +46,15 @@ A refusal is decided from the HTTP status and the error `id` only, never from th
 caller sent. Only these answers are outcomes: `404 not_found`, `401 unauthorized`, `403 forbidden`, and, on a create
 only, `422 unprocessable_entity`. Everything else (429, 5xx, a 422 on a change of an existing droplet, an unknown id, an
 answer that is not the platform's JSON, an action that errors or is still in progress after about three minutes) is
-thrown, so the host retries. The exception is a `DigitalOceanApiException` with a `Kind` (`RateLimited`, `ServerError`,
-`Timeout`, `TooLarge`, `InvalidAnswer`, `ActionFailed` or `Busy`) and, when the platform answered, the HTTP status.
+thrown, so the host retries. The exception is a `DigitalOceanApiException`, internal to the plugin because the host only
+sees that the operation threw, with a `Kind` (`RateLimited`, `ServerError`, `ActionTimedOut`, `TooLarge`,
+`InvalidAnswer`, `ActionFailed`, `Busy`, `Unreachable` or `TimedOut`) and, when the platform answered, the HTTP status.
 
-- Every call has a deadline of 30 seconds and the plugin reads at most 8 MiB of an answer; a call that is slower or an
-  answer that is larger is thrown.
+- Every call has a deadline of 30 seconds, measured on the injected clock, and the plugin reads at most 8 MiB of an
+  answer; a call that is slower or an answer that is larger is thrown.
+- A platform that cannot be reached, or a connection that breaks while an answer is read, is thrown as `Unreachable`
+  with no inner exception: the message of a transport fault names the host and the port, so only the operation is in
+  the message and only the type of the fault is logged.
 - A wait for an action has an overall deadline of three minutes on the injected clock, and a graceful shutdown one
   minute, so a slow read cannot stretch a wait.
 - A call that carries no body in its answer, such as a delete, is a success only with exactly HTTP 204.
@@ -85,8 +89,15 @@ The host server record supplies the **host name** `api.digitalocean.com`, SSL on
   of them are `422 unprocessable_entity`, so the refusal is `Other`. `LimitReached` is never reported.
 - DigitalOcean keeps no name unique, so two creates for the same service and name that run at the same moment can make
   two droplets, and the plugin does not guard against it.
-- A plan change that is interrupted leaves the droplet off and tagged `hostpanel-was-running`; the retry finishes the
-  resize if it is not done and starts the droplet again. The tag is never left on a droplet that runs.
+- A plan change that is interrupted by a fault or an answer that leaves the outcome unknown leaves the droplet off and
+  tagged `hostpanel-was-running`; the retry finishes the resize if it is not done and starts the droplet again. A plan
+  change the platform refuses outright starts the droplet again and takes the tag off before it answers the refusal, so
+  the tag is left only where a retry is needed.
+- After a create whose answer was lost, the platform may not list the new droplet under its service tag at once. The
+  tag listing can lag behind a create by a short while, and a retry inside that window finds nothing under the tag, so
+  it creates a second droplet that bills. The plugin cannot close the window; a retry should come after it.
+- Two droplets under the tag of one service cannot be told apart. Every operation on a service without a reference,
+  a terminate included, throws and changes nothing, and an operator has to delete the extra droplet.
 - DigitalOcean documents no sort order for the droplet list, so a listing that runs while droplets are created or
   deleted can show one twice or miss one.
 
@@ -96,6 +107,8 @@ The tests run against a fake written from the DigitalOcean documentation, not ag
 test account before the first release:
 
 - `GET /droplets?tag_name=` filters by tag and answers an empty list, not a 404, for a tag that does not exist.
+- A droplet created with a tag shows up under `GET /droplets?tag_name=` at once. If the listing lags behind the create,
+  a create retried after a lost answer can make a second droplet, and the length of the window is not known.
 - `POST /droplets` accepts `tags` (creating a tag it does not know yet), `ipv6` and `user_data`, answers 202 with the
   droplet and `links.actions` holding an action whose `rel` is `create`, and the droplet's networks are empty until the
   action completed.

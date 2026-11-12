@@ -87,6 +87,12 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
     public Func<RecordedRequest, HttpResponseMessage?>? Override { get; set; }
 
     /// <summary>
+    /// Gets or sets a function that tells which requests the fake accepts and never answers, until the caller gives up:
+    /// the way a hung endpoint behaves. <see langword="null"/> stalls none.
+    /// </summary>
+    public Func<RecordedRequest, bool>? Stalls { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether a shutdown action ends in an error and leaves the droplet running.
     /// </summary>
     public bool ShutdownFails { get; set; }
@@ -231,6 +237,11 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
             body,
             request.Headers.Authorization?.ToString() ?? string.Empty);
         Requests.Add(recorded);
+        if (Stalls?.Invoke(recorded) == true)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+
         if (Override?.Invoke(recorded) is { } forced)
         {
             return forced;

@@ -35,7 +35,7 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
     /// <param name="http">The client created by the host's transport for this operation.</param>
     /// <param name="endpoint">Where the API answers and the token to sign with.</param>
     /// <param name="limits">How large an answer may be and how long a call may take.</param>
-    /// <param name="time">The clock the waits for an action are measured on.</param>
+    /// <param name="time">The clock the deadline of a call and the waits for an action are measured on.</param>
     /// <param name="logger">Structured logger.</param>
     public DigitalOceanApiClient(
         HttpClient http,
@@ -44,7 +44,7 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
         TimeProvider time,
         ILogger logger)
     {
-        _sender = new DigitalOceanSender(http, endpoint, limits, logger);
+        _sender = new DigitalOceanSender(http, endpoint, limits, time, logger);
         _waiter = new DigitalOceanActionWaiter(_sender, time);
     }
 
@@ -211,9 +211,12 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
                 ct);
         }
         catch (DigitalOceanApiException exception)
-            when (exception.Kind is DigitalOceanApiFailureKind.ActionFailed or DigitalOceanApiFailureKind.Timeout)
+            when (exception.Kind is DigitalOceanApiFailureKind.ActionFailed
+                or DigitalOceanApiFailureKind.ActionTimedOut)
         {
-            // The system did not shut down by itself in time, so the power is cut.
+            // Only an action that ended in an error, or did not end within the shutdown limit, shows that the system
+            // did not shut down by itself, so the power is cut. A call that timed out, could not reach the platform or
+            // whose action could not be read says nothing about the shutdown: the outcome is unknown and is thrown.
             return await RunAsync(
                 DigitalOceanOperations.PowerOff,
                 id,

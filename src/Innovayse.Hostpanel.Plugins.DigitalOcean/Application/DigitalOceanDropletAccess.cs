@@ -40,6 +40,24 @@ internal static class DigitalOceanDropletAccess
             return DigitalOceanResult<DigitalOceanDroplet>.Fail(DigitalOceanFailure.NotFound);
         }
 
+        return await FindByTagAsync(api, service, ct);
+    }
+
+    /// <summary>
+    /// Finds the one droplet that carries the tag of a service. It is the rule every operation on a service without a
+    /// reference follows, a terminate included: one droplet is the answer, none is <c>NotFound</c>, and more than one
+    /// cannot be told apart, so nothing is guessed.
+    /// </summary>
+    /// <param name="api">The client of the account.</param>
+    /// <param name="service">The service, whose tag is searched.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The droplet, or <c>NotFound</c> when the account holds none, or the refusal of the listing.</returns>
+    /// <exception cref="DigitalOceanApiException">More than one droplet carries the tag of the service.</exception>
+    public static async Task<DigitalOceanResult<DigitalOceanDroplet>> FindByTagAsync(
+        IDigitalOceanApi api,
+        PanelService service,
+        CancellationToken ct)
+    {
         var found = await api.ListServiceDropletsAsync(service.ServiceId, ct);
         if (found.Failure is { } failure)
         {

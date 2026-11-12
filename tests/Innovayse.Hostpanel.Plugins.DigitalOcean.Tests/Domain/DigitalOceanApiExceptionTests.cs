@@ -16,11 +16,13 @@ public sealed class DigitalOceanApiExceptionTests
     {
         Assert.Equal(1, (int)DigitalOceanApiFailureKind.RateLimited);
         Assert.Equal(2, (int)DigitalOceanApiFailureKind.ServerError);
-        Assert.Equal(3, (int)DigitalOceanApiFailureKind.Timeout);
+        Assert.Equal(3, (int)DigitalOceanApiFailureKind.ActionTimedOut);
         Assert.Equal(4, (int)DigitalOceanApiFailureKind.TooLarge);
         Assert.Equal(5, (int)DigitalOceanApiFailureKind.InvalidAnswer);
         Assert.Equal(6, (int)DigitalOceanApiFailureKind.ActionFailed);
         Assert.Equal(7, (int)DigitalOceanApiFailureKind.Busy);
+        Assert.Equal(8, (int)DigitalOceanApiFailureKind.Unreachable);
+        Assert.Equal(9, (int)DigitalOceanApiFailureKind.TimedOut);
     }
 
     /// <summary>
@@ -43,11 +45,11 @@ public sealed class DigitalOceanApiExceptionTests
     public void ProblemOfACall_NamesTheCall()
     {
         var exception = new DigitalOceanApiException(
-            DigitalOceanApiFailureKind.Timeout,
+            DigitalOceanApiFailureKind.ActionTimedOut,
             "get action",
             "the wait did not end in time");
 
-        Assert.Equal(DigitalOceanApiFailureKind.Timeout, exception.Kind);
+        Assert.Equal(DigitalOceanApiFailureKind.ActionTimedOut, exception.Kind);
         Assert.Null(exception.HttpStatus);
         Assert.Equal("DigitalOcean get action: the wait did not end in time.", exception.Message);
     }

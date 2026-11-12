@@ -59,8 +59,10 @@ internal sealed class DigitalOceanActionWaiter
                 ct);
             if (reply.Failure is not null)
             {
+                // A refusal to show the action says nothing about how the action ended, so it is not an action that
+                // failed.
                 throw new DigitalOceanApiException(
-                    DigitalOceanApiFailureKind.ActionFailed,
+                    DigitalOceanApiFailureKind.InvalidAnswer,
                     DigitalOceanOperations.GetAction,
                     "the action could not be read");
             }
@@ -124,7 +126,7 @@ internal sealed class DigitalOceanActionWaiter
                 DigitalOceanOperations.GetAction,
                 "the action failed"),
             DigitalOceanActionState.Unknown => throw new DigitalOceanApiException(
-                DigitalOceanApiFailureKind.ActionFailed,
+                DigitalOceanApiFailureKind.InvalidAnswer,
                 DigitalOceanOperations.GetAction,
                 "the action ended in a state the plugin does not know"),
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "The state is not defined."),
@@ -144,7 +146,7 @@ internal sealed class DigitalOceanActionWaiter
         if (_time.GetUtcNow() >= deadline)
         {
             throw new DigitalOceanApiException(
-                DigitalOceanApiFailureKind.Timeout,
+                DigitalOceanApiFailureKind.ActionTimedOut,
                 operation,
                 "the wait did not end in time");
         }

@@ -22,6 +22,16 @@ public sealed class DigitalOceanApiClientTests
     private static readonly DigitalOceanRequestLimits OneKilobyte = new(1024, TimeSpan.FromSeconds(30));
 
     /// <summary>
+    /// The word in the message of a transport fault that must never reach an exception or a log line.
+    /// </summary>
+    private const string FaultMarker = "marker-7731";
+
+    /// <summary>
+    /// The message of a transport fault: it names the host and the port, as a real one does.
+    /// </summary>
+    private const string FaultMessage = "connection refused by api.digitalocean.com:443 (" + FaultMarker + ")";
+
+    /// <summary>
     /// Gets the fake platform.
     /// </summary>
     private FakeDigitalOcean Cloud { get; } = new();
@@ -125,20 +135,33 @@ public sealed class DigitalOceanApiClientTests
     }
 
     /// <summary>
-    /// Builds the client on the fake platform, or on another handler.
+    /// Builds a transport fault whose message and inner exception name the host and the port.
+    /// </summary>
+    /// <param name="kind">The kind of fault: <c>request</c>, <c>io</c> or <c>httpio</c>.</param>
+    /// <returns>The fault.</returns>
+    private static Exception TransportFault(string kind)
+    {
+        return kind switch
+        {
+            "request" => new HttpRequestException(FaultMessage, new IOException(FaultMessage)),
+            "io" => new IOException(FaultMessage),
+            _ => new HttpIOException(HttpRequestError.ResponseEnded, FaultMessage),
+        };
+    }
+
+    /// <summary>
+    /// Builds the client on the fake platform.
     /// </summary>
     /// <param name="token">The token to sign with.</param>
     /// <param name="limits">The limits of a call, or <see langword="null"/> for the plugin's own.</param>
-    /// <param name="handler">The handler to talk to, or <see langword="null"/> for the fake platform.</param>
     /// <returns>The client.</returns>
     private DigitalOceanApiClient Client(
         string token = FakeDigitalOcean.Token,
-        DigitalOceanRequestLimits? limits = null,
-        HttpMessageHandler? handler = null)
+        DigitalOceanRequestLimits? limits = null)
     {
         var endpoint = DigitalOceanEndpoint.TryCreate(ProviderHarness.Server(token));
         return new DigitalOceanApiClient(
-            new HttpClient(handler ?? Cloud, disposeHandler: false),
+            new HttpClient(Cloud, disposeHandler: false),
             endpoint!,
             limits ?? DigitalOceanRequestLimits.Default,
             Clock,
@@ -539,7 +562,7 @@ public sealed class DigitalOceanApiClientTests
             () => Client().RebootAsync(droplet.Id, CancellationToken.None));
 
         Assert.Equal("DigitalOcean get action: the wait did not end in time.", thrown.Message);
-        Assert.Equal(DigitalOceanApiFailureKind.Timeout, thrown.Kind);
+        Assert.Equal(DigitalOceanApiFailureKind.ActionTimedOut, thrown.Kind);
         Assert.Equal(DigitalOceanPolling.DeadlineSeconds / DigitalOceanPolling.IntervalSeconds, Clock.Pauses);
         Assert.Equal(ProviderHarness.Now + DigitalOceanPolling.Deadline, Clock.GetUtcNow());
     }
@@ -557,7 +580,7 @@ public sealed class DigitalOceanApiClientTests
 
         var thrown = await PowerOffThrows(droplet);
 
-        Assert.Equal(DigitalOceanApiFailureKind.Timeout, thrown.Kind);
+        Assert.Equal(DigitalOceanApiFailureKind.ActionTimedOut, thrown.Kind);
         Assert.Equal(["shutdown", "power_off"], Cloud.ActionTypesPosted(droplet.Id));
         var allowed = DigitalOceanPolling.ShutdownSeconds + DigitalOceanPolling.DeadlineSeconds;
         Assert.Equal(allowed / DigitalOceanPolling.IntervalSeconds, Clock.Pauses);
@@ -741,19 +764,63 @@ public sealed class DigitalOceanApiClientTests
         await GetDropletThrows(OneKilobyte);
     }
 
+
     /// <summary>
-    /// A platform that never answers is given up on at the deadline, and the call throws instead of waiting for ever.
+    /// An answer whose length is not announced and that never ends is cut off at the limit while it is read, so a
+    /// hostile endpoint cannot make a worker buffer without end.
     /// </summary>
     [Fact]
-    public async Task Call_PlatformNeverAnswers_ThrowsAtTheDeadline()
+    public async Task Answer_OfUnknownLengthThatNeverEnds_ThrowsAtTheLimit()
     {
-        var limits = new DigitalOceanRequestLimits(1024, TimeSpan.FromMilliseconds(100));
+        Cloud.Override = _ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new GeneratedContent(GeneratedBody.Endless),
+        };
 
-        var thrown = await Assert.ThrowsAsync<DigitalOceanApiException>(
-            () => Client(limits: limits, handler: new StallingPlatform()).GetDropletAsync(1, CancellationToken.None));
+        var thrown = await GetDropletThrows(OneKilobyte);
+
+        Assert.Equal(DigitalOceanApiFailureKind.TooLarge, thrown.Kind);
+        Assert.Equal(
+            "DigitalOcean get droplet failed with HTTP 200: the answer is larger than the plugin reads.",
+            thrown.Message);
+    }
+
+    /// <summary>
+    /// A platform that never answers is given up on when the injected clock reaches the deadline, and the call throws
+    /// instead of waiting for ever. The deadline is measured on the clock the plugin was given, so the test waits for
+    /// nothing.
+    /// </summary>
+    [Fact]
+    public async Task Call_PlatformNeverAnswers_ThrowsWhenTheClockReachesTheDeadline()
+    {
+        Cloud.Stalls = _ => true;
+        var call = Client().GetDropletAsync(1, CancellationToken.None);
+
+        Clock.Advance(DigitalOceanRequestLimits.Default.Timeout - TimeSpan.FromSeconds(1));
+        Assert.False(call.IsCompleted);
+        Clock.Advance(TimeSpan.FromSeconds(1));
+        var thrown = await Assert.ThrowsAsync<DigitalOceanApiException>(() => call);
 
         Assert.Equal("DigitalOcean get droplet: the platform did not answer in time.", thrown.Message);
-        Assert.Equal(DigitalOceanApiFailureKind.Timeout, thrown.Kind);
+        Assert.Equal(DigitalOceanApiFailureKind.TimedOut, thrown.Kind);
+    }
+
+    /// <summary>
+    /// An answer whose body stops coming is given up on when the clock reaches the deadline, and thrown.
+    /// </summary>
+    [Fact]
+    public async Task Call_BodyThatStalls_ThrowsWhenTheClockReachesTheDeadline()
+    {
+        Cloud.Override = _ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new GeneratedContent(GeneratedBody.Stalls),
+        };
+        var call = Client().GetDropletAsync(1, CancellationToken.None);
+
+        Clock.Advance(DigitalOceanRequestLimits.Default.Timeout);
+        var thrown = await Assert.ThrowsAsync<DigitalOceanApiException>(() => call);
+
+        Assert.Equal(DigitalOceanApiFailureKind.TimedOut, thrown.Kind);
     }
 
     /// <summary>
@@ -762,9 +829,115 @@ public sealed class DigitalOceanApiClientTests
     [Fact]
     public async Task Call_CancelledByTheCaller_PropagatesTheCancellation()
     {
-        using var source = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        Cloud.Stalls = _ => true;
+        using var cancelled = new CancellationTokenSource();
+        var call = Client().GetDropletAsync(1, cancelled.Token);
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => Client(limits: OneKilobyte, handler: new StallingPlatform()).GetDropletAsync(1, source.Token));
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
+    }
+
+    /// <summary>
+    /// A transport fault, whatever type it has, is thrown as the plugin's own exception of the unreachable kind, with
+    /// no inner exception and nothing of the fault's text, so the host and the port it names appear nowhere, and only
+    /// the type of the fault is logged.
+    /// </summary>
+    /// <param name="fault">The kind of fault.</param>
+    [Theory]
+    [InlineData("request")]
+    [InlineData("io")]
+    [InlineData("httpio")]
+    public async Task Call_TransportFault_IsUnreachableAndRevealsNothingOfTheFault(string fault)
+    {
+        Cloud.Override = _ => throw TransportFault(fault);
+
+        var thrown = await GetDropletThrows();
+
+        Assert.Equal(DigitalOceanApiFailureKind.Unreachable, thrown.Kind);
+        Assert.Equal("DigitalOcean get droplet: the platform could not be reached.", thrown.Message);
+        Assert.Null(thrown.InnerException);
+        Assert.Null(thrown.HttpStatus);
+        Assert.DoesNotContain(FaultMarker, thrown.ToString(), StringComparison.Ordinal);
+        Assert.All(Log.Lines, line => Assert.DoesNotContain(FaultMarker, line, StringComparison.Ordinal));
+        Assert.Contains(Log.Warnings, line => line.Contains("get droplet", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A connection that breaks while the body is read is the same unreachable fault.
+    /// </summary>
+    [Fact]
+    public async Task Call_ConnectionBreaksWhileTheBodyIsRead_IsUnreachable()
+    {
+        Cloud.Override = _ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new GeneratedContent(GeneratedBody.Breaks),
+        };
+
+        var thrown = await GetDropletThrows();
+
+        Assert.Equal(DigitalOceanApiFailureKind.Unreachable, thrown.Kind);
+        Assert.Null(thrown.InnerException);
+        Assert.DoesNotContain("api.digitalocean.com", thrown.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A shutdown the platform answers with an action it will not show says nothing about how the shutdown ended: the
+    /// outcome is unknown and is thrown, and the power is not cut.
+    /// </summary>
+    [Fact]
+    public async Task PowerOff_ShutdownActionCannotBeRead_ThrowsWithoutCuttingThePower()
+    {
+        var droplet = Cloud.AddDroplet("web-0142");
+        Cloud.Override = request => request.Path.StartsWith("/v2/actions/", StringComparison.Ordinal)
+            ? FakeDigitalOcean.Error(HttpStatusCode.NotFound, "not_found")
+            : null;
+
+        var thrown = await PowerOffThrows(droplet);
+
+        Assert.Equal(DigitalOceanApiFailureKind.InvalidAnswer, thrown.Kind);
+        Assert.Equal(["shutdown"], Cloud.ActionTypesPosted(droplet.Id));
+    }
+
+    /// <summary>
+    /// A shutdown call that cannot reach the platform leaves the outcome unknown: it is thrown, and the power is not
+    /// cut.
+    /// </summary>
+    [Fact]
+    public async Task PowerOff_ShutdownCallCannotReachThePlatform_ThrowsWithoutCuttingThePower()
+    {
+        var droplet = Cloud.AddDroplet("web-0142");
+        Cloud.Override = request =>
+        {
+            if (request.Body.Contains("shutdown", StringComparison.Ordinal))
+            {
+                throw TransportFault("request");
+            }
+
+            return null;
+        };
+
+        var thrown = await PowerOffThrows(droplet);
+
+        Assert.Equal(DigitalOceanApiFailureKind.Unreachable, thrown.Kind);
+        Assert.Equal(["shutdown"], Cloud.ActionTypesPosted(droplet.Id));
+    }
+
+    /// <summary>
+    /// A shutdown call that does not answer within the deadline of a call leaves the outcome unknown: it is thrown, and
+    /// the power is not cut. Only the shutdown action itself running past the shutdown limit cuts the power.
+    /// </summary>
+    [Fact]
+    public async Task PowerOff_ShutdownCallTimesOut_ThrowsWithoutCuttingThePower()
+    {
+        var droplet = Cloud.AddDroplet("web-0142");
+        Cloud.Stalls = request => request.Body.Contains("shutdown", StringComparison.Ordinal);
+        var call = Client().PowerOffAsync(droplet.Id, CancellationToken.None);
+
+        Clock.Advance(DigitalOceanRequestLimits.Default.Timeout);
+        var thrown = await Assert.ThrowsAsync<DigitalOceanApiException>(() => call);
+
+        Assert.Equal(DigitalOceanApiFailureKind.TimedOut, thrown.Kind);
+        Assert.DoesNotContain("power_off", Cloud.ActionTypesPosted(droplet.Id));
     }
 }

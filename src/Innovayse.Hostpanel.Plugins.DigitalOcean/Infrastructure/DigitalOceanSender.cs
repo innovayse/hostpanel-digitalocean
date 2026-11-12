@@ -17,8 +17,9 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure;
 /// address the call was sent to, also after redirects. A success is the JSON the caller asked for, or exactly HTTP 204
 /// for a call that carries no body. An error answer is decided from its HTTP status and its short id alone (see
 /// <see cref="DigitalOceanErrors.Classify"/>): a clear, final refusal comes back as a failure, everything else (a rate
-/// limit, a server error, a body that is not the platform's JSON, a call that is too slow) is thrown. It logs the label
-/// of the call and the HTTP status, and nothing the platform said.
+/// limit, a server error, a body that is not the platform's JSON, a call that is too slow, a platform that cannot be
+/// reached) is thrown. It logs the label of the call and the HTTP status or the type of a transport fault, and nothing
+/// the platform said.
 /// </summary>
 internal sealed class DigitalOceanSender
 {
@@ -54,6 +55,11 @@ internal sealed class DigitalOceanSender
     private readonly DigitalOceanRequestLimits _limits;
 
     /// <summary>
+    /// The clock the deadline of a call is measured on, so a test does not wait for it.
+    /// </summary>
+    private readonly TimeProvider _time;
+
+    /// <summary>
     /// Structured logger; it never receives the token, a name or the platform's text.
     /// </summary>
     private readonly ILogger _logger;
@@ -64,16 +70,19 @@ internal sealed class DigitalOceanSender
     /// <param name="http">The client created by the host's transport for this operation.</param>
     /// <param name="endpoint">Where the API answers and the token to sign with.</param>
     /// <param name="limits">How large an answer may be and how long a call may take.</param>
+    /// <param name="time">The clock the deadline of a call is measured on.</param>
     /// <param name="logger">Structured logger.</param>
     public DigitalOceanSender(
         HttpClient http,
         DigitalOceanEndpoint endpoint,
         DigitalOceanRequestLimits limits,
+        TimeProvider time,
         ILogger logger)
     {
         _http = http;
         _endpoint = endpoint;
         _limits = limits;
+        _time = time;
         _logger = logger;
     }
 
@@ -166,22 +175,36 @@ internal sealed class DigitalOceanSender
     /// <param name="ct">The caller's cancellation token.</param>
     /// <returns>The success or the clear, final refusal.</returns>
     /// <exception cref="DigitalOceanApiException">
-    /// The platform answered something that leaves the outcome unknown, or did not answer in time.
+    /// The platform answered something that leaves the outcome unknown, did not answer in time, or could not be
+    /// reached.
     /// </exception>
     private async Task<DigitalOceanAnswer> ExchangeAsync(DigitalOceanCall call, bool readBody, CancellationToken ct)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(_limits.Timeout);
+        using var deadline = new CancellationTokenSource(_limits.Timeout, _time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         try
         {
-            return await ExchangeUnderDeadlineAsync(call, readBody, deadline.Token);
+            return await ExchangeUnderDeadlineAsync(call, readBody, linked.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             throw new DigitalOceanApiException(
-                DigitalOceanApiFailureKind.Timeout,
+                DigitalOceanApiFailureKind.TimedOut,
                 call.Operation,
                 "the platform did not answer in time");
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException)
+        {
+            // The message and the inner exceptions of a transport fault name the host and the port, so none is kept and
+            // only the type of the fault is logged.
+            _logger.LogWarning(
+                "DigitalOcean {Operation} could not reach the platform ({Reason}).",
+                call.Operation,
+                exception.GetType().Name);
+            throw new DigitalOceanApiException(
+                DigitalOceanApiFailureKind.Unreachable,
+                call.Operation,
+                "the platform could not be reached");
         }
     }
 

@@ -17,9 +17,9 @@ public enum DigitalOceanApiFailureKind
     ServerError = 2,
 
     /// <summary>
-    /// A call or a wait did not end in time.
+    /// A wait for an action or for a droplet did not end in time.
     /// </summary>
-    Timeout = 3,
+    ActionTimedOut = 3,
 
     /// <summary>
     /// An answer is larger than the plugin reads.
@@ -28,12 +28,12 @@ public enum DigitalOceanApiFailureKind
 
     /// <summary>
     /// An answer is not what the platform documents: not its JSON, a member missing, a status or an address the plugin
-    /// did not ask for.
+    /// did not ask for, an action in a state the plugin does not know, an action the platform will not show.
     /// </summary>
     InvalidAnswer = 5,
 
     /// <summary>
-    /// An action of the platform ended in an error or in a state the plugin does not know.
+    /// An action of the platform ended in an error.
     /// </summary>
     ActionFailed = 6,
 
@@ -41,4 +41,15 @@ public enum DigitalOceanApiFailureKind
     /// The droplet is being created, is held by another change, is archived, or its status is unknown.
     /// </summary>
     Busy = 7,
+
+    /// <summary>
+    /// The platform could not be reached: the connection was refused or broke. The fault itself is not kept, because
+    /// it names the host and the port.
+    /// </summary>
+    Unreachable = 8,
+
+    /// <summary>
+    /// One call did not finish within the deadline of a call.
+    /// </summary>
+    TimedOut = 9,
 }

@@ -4,13 +4,14 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
 
 /// <summary>
 /// An answer or a state of DigitalOcean that leaves the outcome of an operation unknown: a rate limit, a server error,
-/// an answer that is not the platform's JSON, an answer that is too large or too slow, an action that failed or did not
-/// finish in time, or a droplet in the middle of another change. The host treats the operation as unfinished and
-/// retries it. <see cref="Kind"/> says which of these it was and <see cref="HttpStatus"/> carries the HTTP status when
-/// the platform answered one. The message names the operation, the HTTP status and a short problem, and nothing else:
-/// no response body, no address, no token and no name.
+/// an answer that is not the platform's JSON, an answer that is too large or too slow, a platform that could not be
+/// reached, an action that failed or did not finish in time, or a droplet in the middle of another change. The host
+/// treats the operation as unfinished and retries it. It never refers to this type: it only sees that the operation
+/// threw, so the type is internal to the plugin. <see cref="Kind"/> says which of these it was and
+/// <see cref="HttpStatus"/> carries the HTTP status when the platform answered one. The message names the operation,
+/// the HTTP status and a short problem, and nothing else: no response body, no address, no token and no name.
 /// </summary>
-public sealed class DigitalOceanApiException : Exception
+internal sealed class DigitalOceanApiException : Exception
 {
     /// <summary>
     /// Initializes the exception for a problem that has no single call.

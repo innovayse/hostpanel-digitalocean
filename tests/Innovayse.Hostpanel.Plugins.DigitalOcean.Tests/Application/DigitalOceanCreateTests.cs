@@ -345,7 +345,7 @@ public sealed class DigitalOceanCreateTests
         var thrown = await Assert.ThrowsAsync<DigitalOceanApiException>(
             () => Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None));
 
-        Assert.Equal(DigitalOceanApiFailureKind.Timeout, thrown.Kind);
+        Assert.Equal(DigitalOceanApiFailureKind.ActionTimedOut, thrown.Kind);
         Assert.Equal(DigitalOceanPolling.DeadlineSeconds / DigitalOceanPolling.IntervalSeconds, Harness.Clock.Pauses);
     }
 

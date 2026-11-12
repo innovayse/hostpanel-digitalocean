@@ -213,10 +213,12 @@ public sealed class DigitalOceanFailureTests
     }
 
     /// <summary>
-    /// A platform that cannot be reached throws for every operation that sends a request, so the host retries.
+    /// A platform that cannot be reached throws for every operation that sends a request, so the host retries. What is
+    /// thrown is the plugin's own exception of the unreachable kind, with no inner exception, and nothing of the fault:
+    /// the host and the port it names are in no message, no printed form and no log line.
     /// </summary>
     [Fact]
-    public async Task EveryOperation_UnreachablePlatform_Throws()
+    public async Task EveryOperation_UnreachablePlatform_ThrowsAnUnreachableFailureThatRevealsNothingOfTheFault()
     {
         var provider = new DigitalOceanProvisioningProvider(
             ProviderHarness.Settings(ProviderHarness.Region),
@@ -225,14 +227,22 @@ public sealed class DigitalOceanFailureTests
             Harness.Clock);
         var context = new PanelAccountContext(ProviderHarness.Server(), ProviderHarness.Service("3042"));
 
-        await Assert.ThrowsAsync<HttpRequestException>(
-            () => provider.StartServerAsync(context, CancellationToken.None));
-        await Assert.ThrowsAsync<HttpRequestException>(
-            () => provider.TerminateServerAsync(
-                new PanelTerminateContext(context.Server, context.Service, "cancelled"),
-                CancellationToken.None));
-        await Assert.ThrowsAsync<HttpRequestException>(
-            () => provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None));
+        var thrown = new[]
+        {
+            await Assert.ThrowsAsync<DigitalOceanApiException>(
+                () => provider.StartServerAsync(context, CancellationToken.None)),
+            await Assert.ThrowsAsync<DigitalOceanApiException>(
+                () => provider.TerminateServerAsync(
+                    new PanelTerminateContext(context.Server, context.Service, "cancelled"),
+                    CancellationToken.None)),
+            await Assert.ThrowsAsync<DigitalOceanApiException>(
+                () => provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None)),
+        };
+
+        Assert.All(thrown, exception => Assert.Equal(DigitalOceanApiFailureKind.Unreachable, exception.Kind));
+        Assert.All(thrown, exception => Assert.Null(exception.InnerException));
+        Assert.All(thrown, exception => Assert.DoesNotContain("api.digitalocean.com", exception.ToString()));
+        Assert.All(Harness.Log.Lines, line => Assert.DoesNotContain("connection refused", line));
     }
 
     /// <summary>

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Http;
@@ -242,7 +243,7 @@ internal sealed class DigitalOceanSender
             return await ReadSuccessAsync(call, response, status, readBody, ct);
         }
 
-        var errorText = await _http.ReadBoundedAsync(response, _limits.MaxResponseBytes, _limits.Timeout, ct);
+        var errorText = await ReadTextAsync(response, ct);
         var errorId = ReadErrorId(errorText);
         if (DigitalOceanErrors.Classify(status, errorId, call.InvalidInputIsFinal) is { } failure)
         {
@@ -280,7 +281,7 @@ internal sealed class DigitalOceanSender
     {
         if (readBody)
         {
-            var text = await _http.ReadBoundedAsync(response, _limits.MaxResponseBytes, _limits.Timeout, ct);
+            var text = await ReadTextAsync(response, ct);
             return new DigitalOceanAnswer(status, text, null);
         }
 
@@ -294,6 +295,19 @@ internal sealed class DigitalOceanSender
         }
 
         return new DigitalOceanAnswer(status, string.Empty, null);
+    }
+
+    /// <summary>
+    /// Reads the body of an answer as UTF-8 text, within the size and deadline limits.
+    /// </summary>
+    /// <param name="response">The answer, whose headers have been read.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The text of the body.</returns>
+    /// <exception cref="PluginHttpException">The body is too large, arrives too slowly or breaks off.</exception>
+    private async Task<string> ReadTextAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var bytes = await _http.ReadBoundedAsync(response, _limits.MaxResponseBytes, _limits.Timeout, ct);
+        return Encoding.UTF8.GetString(bytes);
     }
 
     /// <summary>

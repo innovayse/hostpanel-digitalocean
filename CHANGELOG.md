@@ -6,10 +6,22 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-11-12
+
 ### Changed
 
 - `DigitalOceanApiFailureKind` is internal, like the `DigitalOceanApiException` that carries it, because the host never
   refers to either. The only public type of the plugin is now the provider, and an architecture test keeps it so.
+- The plugin is built on `Hostpanel.Sdk` 3.7.0, pinned as `[3.7.0]`.
+- The secret mask of a printed droplet request is `SecretMask.Text` of the SDK, and the private copy of the text is
+  gone.
+- A call is sent, its body read and the address of the answer checked by `PluginHttp` of the SDK. The hand written
+  bounded body reader, `DigitalOceanBodyReader`, the final address check and the hand made deadline are removed. A
+  refused or dropped connection arrives as a `PluginHttpException` with the `Transport` fault, and the sender maps every
+  fault to the plugin's own exception in one place, so the failure kinds and messages do not change. The headers and the
+  body of an answer now each have the deadline of 30 seconds, where before one deadline covered both.
+- A test proves with `PluginHttpContract.AssertRedirectIsNotFollowedAsync` that a client that does not follow redirects
+  hands a redirect back as it is.
 
 ## [1.0.0] - 2026-11-12
 

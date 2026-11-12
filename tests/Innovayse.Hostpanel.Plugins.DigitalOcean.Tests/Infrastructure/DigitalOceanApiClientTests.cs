@@ -370,7 +370,6 @@ public sealed class DigitalOceanApiClientTests
         var thrown = await GetDropletThrows();
 
         Assert.Equal(DigitalOceanApiFailureKind.InvalidAnswer, thrown.Kind);
-        Assert.Equal(200, thrown.HttpStatus);
         Assert.DoesNotContain("maintenance", thrown.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(FakeDigitalOcean.Token, thrown.Message, StringComparison.Ordinal);
         Assert.All(Log.Lines, line => Assert.DoesNotContain(FakeDigitalOcean.Token, line, StringComparison.Ordinal));

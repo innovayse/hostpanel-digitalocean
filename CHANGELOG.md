@@ -6,6 +6,11 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A terminate now removes the suspended and the was running marks of the deleted droplet from the plugin's store, so
+  keys of deleted services no longer pile up towards the store's key limit.
+
 ## [1.1.0] - 2026-11-20
 
 ### Added

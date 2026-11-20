@@ -1,4 +1,3 @@
-using System.Net;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Provisioning;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;

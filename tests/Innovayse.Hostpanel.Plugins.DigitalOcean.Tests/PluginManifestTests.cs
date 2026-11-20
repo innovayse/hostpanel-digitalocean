@@ -99,6 +99,7 @@ public sealed class PluginManifestTests
         Assert.Contains(constructor.GetParameters(), parameter => parameter.ParameterType == typeof(IPluginStore));
     }
 
+    /// <summary>
     /// The manifest declares exactly the settings the code reads, under the keys of <c>DigitalOceanConfigKeys</c>:
     /// the region is required, every option is optional, and the flags default to what the plugin always did.
     /// </summary>

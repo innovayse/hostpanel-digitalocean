@@ -14,6 +14,7 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Dtos;
 /// <param name="Memory">The memory in megabytes.</param>
 /// <param name="Disk">The size of the disk in gigabytes.</param>
 /// <param name="Networks">The networks of the droplet.</param>
+/// <param name="Size">The size of the droplet, or <see langword="null"/> when the answer has none.</param>
 internal sealed record DigitalOceanDropletWire(
     [property: JsonPropertyName("id")] long Id,
     [property: JsonPropertyName("name")] string? Name,
@@ -23,4 +24,5 @@ internal sealed record DigitalOceanDropletWire(
     [property: JsonPropertyName("locked")] bool? Locked,
     [property: JsonPropertyName("memory")] long? Memory,
     [property: JsonPropertyName("disk")] long? Disk,
-    [property: JsonPropertyName("networks")] DigitalOceanNetworksWire? Networks);
+    [property: JsonPropertyName("networks")] DigitalOceanNetworksWire? Networks,
+    [property: JsonPropertyName("size")] DigitalOceanDropletSizeWire? Size);

@@ -65,4 +65,29 @@ internal sealed class FakeDroplet
     /// Gets or sets the slug of the region the droplet was created in, or <see langword="null"/>.
     /// </summary>
     public string? Region { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the droplet was created with an IPv6 address.
+    /// </summary>
+    public bool Ipv6 { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the droplet was created with the monitoring agent.
+    /// </summary>
+    public bool Monitoring { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the droplet was created with automatic backups.
+    /// </summary>
+    public bool Backups { get; set; }
+
+    /// <summary>
+    /// Gets or sets the id of the private network the droplet was created in, or <see langword="null"/>.
+    /// </summary>
+    public string? VpcUuid { get; set; }
+
+    /// <summary>
+    /// Gets or sets the public traffic the size includes, in terabytes.
+    /// </summary>
+    public double TransferTerabytes { get; set; } = 2.0;
 }

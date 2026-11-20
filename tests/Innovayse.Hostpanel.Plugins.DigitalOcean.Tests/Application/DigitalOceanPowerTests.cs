@@ -13,11 +13,6 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Application;
 public sealed class DigitalOceanPowerTests
 {
     /// <summary>
-    /// The tag that marks a suspended droplet.
-    /// </summary>
-    private const string SuspendedTag = "hostpanel-suspended";
-
-    /// <summary>
     /// Gets the harness the test runs on.
     /// </summary>
     private ProviderHarness Harness { get; } = new();
@@ -31,6 +26,24 @@ public sealed class DigitalOceanPowerTests
     {
         var context = ProviderHarness.On(droplet);
         return new PanelSuspendContext(context.Server, context.Service, "overdue");
+    }
+
+    /// <summary>
+    /// Marks the sample service as suspended in the plugin store, as a suspension earlier did.
+    /// </summary>
+    /// <returns>A task that completes when the mark is written.</returns>
+    private Task MarkSuspendedAsync()
+    {
+        return Harness.State.SetSuspendedAsync(ProviderHarness.ServiceId, true, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Reads whether the sample service is suspended in the plugin store.
+    /// </summary>
+    /// <returns>Whether the mark is set.</returns>
+    private Task<bool> IsSuspendedAsync()
+    {
+        return Harness.State.IsSuspendedAsync(ProviderHarness.ServiceId, CancellationToken.None);
     }
 
     /// <summary>
@@ -79,7 +92,7 @@ public sealed class DigitalOceanPowerTests
     public async Task Start_SuspendedDroplet_IsRefusedWithAccessDenied()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142", "off");
-        droplet.Tags.Add(SuspendedTag);
+        await MarkSuspendedAsync();
 
         var result = await Harness.Provider.StartServerAsync(ProviderHarness.On(droplet), CancellationToken.None);
 
@@ -208,7 +221,7 @@ public sealed class DigitalOceanPowerTests
     public async Task Reboot_SuspendedDroplet_IsRefusedWithAccessDenied()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142");
-        droplet.Tags.Add(SuspendedTag);
+        await MarkSuspendedAsync();
 
         var result = await Harness.Provider.RebootServerAsync(ProviderHarness.On(droplet), CancellationToken.None);
 
@@ -217,30 +230,44 @@ public sealed class DigitalOceanPowerTests
     }
 
     /// <summary>
-    /// A suspension tags the droplet first and powers it off after, so the client cannot start it in between.
+    /// A suspension marks the service first and powers the droplet off after, so the client cannot start it in
+    /// between, and it writes nothing on the droplet: no tag is created or put on it.
     /// </summary>
     [Fact]
-    public async Task Suspend_RunningDroplet_IsTaggedBeforeItIsPoweredOff()
+    public async Task Suspend_RunningDroplet_IsMarkedBeforeItIsPoweredOffAndNeverTagged()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142");
+        var tagsBefore = droplet.Tags.ToArray();
+        var markedWhenPoweredOff = false;
+        Harness.Cloud.Override = request =>
+        {
+            if (request.Method == HttpMethod.Post && request.Path.EndsWith("/actions", StringComparison.Ordinal))
+            {
+                // The in memory store completes synchronously, so reading its task result cannot block.
+                markedWhenPoweredOff = Harness.Store
+                    .GetAsync(DigitalOceanStoreKeys.Suspended(ProviderHarness.ServiceId), CancellationToken.None)
+                    .GetAwaiter()
+                    .GetResult() is not null;
+            }
+
+            return null;
+        };
 
         var result = await Harness.Provider.SuspendServerAsync(Suspend(droplet), CancellationToken.None);
 
         Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
-        Assert.Contains(SuspendedTag, droplet.Tags);
+        Assert.True(markedWhenPoweredOff);
+        Assert.True(await IsSuspendedAsync());
         Assert.Equal("off", droplet.Status);
-        var order = Harness.Cloud.Requests
-            .Where(request => request.Method == HttpMethod.Post)
-            .Select(request => request.Path)
-            .ToArray();
-        Assert.Equal(
-            ["/v2/tags", "/v2/tags/hostpanel-suspended/resources", $"/v2/droplets/{droplet.Id}/actions"],
-            order);
+        Assert.Equal(tagsBefore, droplet.Tags.ToArray());
+        Assert.DoesNotContain(
+            Harness.Cloud.Requests,
+            request => request.Path.Contains("/tags", StringComparison.Ordinal));
         Assert.Equal(["shutdown"], Harness.Cloud.ActionTypesPosted(droplet.Id));
     }
 
     /// <summary>
-    /// A suspension powers the droplet off hard when the shutdown does not work, and the tag is on all the same.
+    /// A suspension powers the droplet off hard when the shutdown does not work, and the mark is set all the same.
     /// </summary>
     [Fact]
     public async Task Suspend_ShutdownFails_CutsThePower()
@@ -251,31 +278,31 @@ public sealed class DigitalOceanPowerTests
         var result = await Harness.Provider.SuspendServerAsync(Suspend(droplet), CancellationToken.None);
 
         Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
-        Assert.Contains(SuspendedTag, droplet.Tags);
+        Assert.True(await IsSuspendedAsync());
         Assert.Equal("off", droplet.Status);
         Assert.Equal(["shutdown", "power_off"], Harness.Cloud.ActionTypesPosted(droplet.Id));
     }
 
     /// <summary>
-    /// A tag the account already knows is not created again.
+    /// A tag a customer put on the droplet is never touched by a suspension or its lifting.
     /// </summary>
     [Fact]
-    public async Task Suspend_KnownTag_IsNotCreatedAgain()
+    public async Task SuspendAndUnsuspend_CustomerTags_AreLeftAlone()
     {
-        Harness.Cloud.KnownTags.Add(SuspendedTag);
         var droplet = Harness.Cloud.AddDroplet("web-0142");
+        droplet.Tags.Add("owner-team");
 
         await Harness.Provider.SuspendServerAsync(Suspend(droplet), CancellationToken.None);
+        await Harness.Provider.UnsuspendServerAsync(ProviderHarness.On(droplet), CancellationToken.None);
 
-        Assert.Equal(0, Harness.Cloud.Count(HttpMethod.Post, "tags"));
-        Assert.Contains(SuspendedTag, droplet.Tags);
+        Assert.Equal(["hostpanel-service-42", "owner-team"], droplet.Tags.Order().ToArray());
     }
 
     /// <summary>
-    /// A droplet that is off is only tagged: there is nothing to power off.
+    /// A droplet that is off is only marked: there is nothing to power off.
     /// </summary>
     [Fact]
-    public async Task Suspend_StoppedDroplet_IsOnlyTagged()
+    public async Task Suspend_StoppedDroplet_IsOnlyMarked()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142", "off");
 
@@ -283,17 +310,17 @@ public sealed class DigitalOceanPowerTests
 
         Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
         Assert.Empty(Harness.Cloud.ActionTypesPosted(droplet.Id));
-        Assert.Contains(SuspendedTag, droplet.Tags);
+        Assert.True(await IsSuspendedAsync());
     }
 
     /// <summary>
-    /// A droplet that is tagged and off is already suspended and nothing is sent.
+    /// A droplet that is marked and off is already suspended and nothing is sent.
     /// </summary>
     [Fact]
     public async Task Suspend_AlreadySuspendedDroplet_IsAlreadyApplied()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142", "off");
-        droplet.Tags.Add(SuspendedTag);
+        await MarkSuspendedAsync();
 
         var result = await Harness.Provider.SuspendServerAsync(Suspend(droplet), CancellationToken.None);
 
@@ -302,39 +329,36 @@ public sealed class DigitalOceanPowerTests
     }
 
     /// <summary>
-    /// A tag the platform refuses to put on leaves the droplet running: it is not powered off without its mark.
+    /// A suspension of a droplet the platform does not hold is NotFound and leaves no mark behind.
     /// </summary>
     [Fact]
-    public async Task Suspend_TagRefused_LeavesTheDropletRunning()
+    public async Task Suspend_UnknownDroplet_IsNotFoundAndLeavesNoMark()
     {
-        var droplet = Harness.Cloud.AddDroplet("web-0142");
-        Harness.Cloud.Override = request => request.Path.EndsWith("/resources", StringComparison.Ordinal)
-            ? FakeDigitalOcean.Error(HttpStatusCode.Forbidden, "forbidden")
-            : null;
+        var context = ProviderHarness.OnUnknown();
 
-        var result = await Harness.Provider.SuspendServerAsync(Suspend(droplet), CancellationToken.None);
+        var result = await Harness.Provider.SuspendServerAsync(
+            new PanelSuspendContext(context.Server, context.Service, "overdue"),
+            CancellationToken.None);
 
-        Assert.Equal(PanelRefusalReason.AccessDenied, result.Reason);
-        Assert.Equal("active", droplet.Status);
-        Assert.Empty(Harness.Cloud.ActionTypesPosted(droplet.Id));
+        Assert.Equal(PanelOperationOutcome.NotFound, result.Outcome);
+        Assert.False(await IsSuspendedAsync());
     }
 
     /// <summary>
-    /// A suspension is lifted by taking the tag off; the droplet stays off until the host starts it.
+    /// A suspension is lifted by clearing the mark; the droplet stays off until the host starts it.
     /// </summary>
     [Fact]
-    public async Task Unsuspend_SuspendedDroplet_LosesTheTagAndStaysOff()
+    public async Task Unsuspend_SuspendedDroplet_LosesTheMarkAndStaysOff()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142", "off");
-        droplet.Tags.Add(SuspendedTag);
-        Harness.Cloud.KnownTags.Add(SuspendedTag);
+        await MarkSuspendedAsync();
 
         var result = await Harness.Provider.UnsuspendServerAsync(ProviderHarness.On(droplet), CancellationToken.None);
 
         Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
-        Assert.DoesNotContain(SuspendedTag, droplet.Tags);
+        Assert.False(await IsSuspendedAsync());
         Assert.Equal("off", droplet.Status);
-        Assert.Empty(Harness.Cloud.ActionTypesPosted(droplet.Id));
+        Assert.Equal(0, Changes());
     }
 
     /// <summary>

@@ -4,6 +4,7 @@ using Hostpanel.Sdk.Plugins.Provisioning;
 using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Support;
 
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Application;
@@ -15,19 +16,18 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Application;
 public sealed class DigitalOceanLifecycleTests
 {
     /// <summary>
-    /// The tag that marks a suspended droplet.
-    /// </summary>
-    private const string SuspendedTag = "hostpanel-suspended";
-
-    /// <summary>
-    /// The tag that marks a droplet a plan change powered off while it was running.
-    /// </summary>
-    private const string WasRunningTag = "hostpanel-was-running";
-
-    /// <summary>
     /// Gets the harness the test runs on.
     /// </summary>
     private ProviderHarness Harness { get; } = new();
+
+    /// <summary>
+    /// Reads whether the sample service is marked as waiting to be powered on after a plan change.
+    /// </summary>
+    /// <returns>Whether the mark is set.</returns>
+    private Task<bool> IsAwaitingPowerOnAsync()
+    {
+        return Harness.State.IsAwaitingPowerOnAsync(ProviderHarness.ServiceId, CancellationToken.None);
+    }
 
     /// <summary>
     /// Builds a terminate context for a service.
@@ -65,7 +65,7 @@ public sealed class DigitalOceanLifecycleTests
     }
 
     /// <summary>
-    /// Lists the tag and power requests the plugin sent to one droplet, in order, as method and last path segment.
+    /// Lists the requests that change something, in order, as method and last path segment.
     /// </summary>
     /// <returns>The requests.</returns>
     private string[] ChangeRequests()
@@ -103,6 +103,41 @@ public sealed class DigitalOceanLifecycleTests
             CancellationToken.None);
 
         Assert.Equal(PanelOperationOutcome.AlreadyApplied, result.Outcome);
+    }
+
+    /// <summary>
+    /// A deleted droplet leaves no mark of its service in the plugin store.
+    /// </summary>
+    [Fact]
+    public async Task Terminate_ExistingDroplet_ClearsTheMarksOfTheService()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142");
+        await Harness.State.SetSuspendedAsync(ProviderHarness.ServiceId, true, CancellationToken.None);
+        await Harness.State.SetAwaitingPowerOnAsync(ProviderHarness.ServiceId, true, CancellationToken.None);
+
+        await Harness.Provider.TerminateServerAsync(
+            Terminate(ProviderHarness.On(droplet).Service),
+            CancellationToken.None);
+
+        Assert.False(await Harness.State.IsSuspendedAsync(ProviderHarness.ServiceId, CancellationToken.None));
+        Assert.False(await Harness.State.IsAwaitingPowerOnAsync(ProviderHarness.ServiceId, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// A droplet the platform no longer holds also leaves no mark of its service behind.
+    /// </summary>
+    [Fact]
+    public async Task Terminate_MissingDroplet_ClearsTheMarksOfTheService()
+    {
+        await Harness.State.SetSuspendedAsync(ProviderHarness.ServiceId, true, CancellationToken.None);
+        await Harness.State.SetAwaitingPowerOnAsync(ProviderHarness.ServiceId, true, CancellationToken.None);
+
+        await Harness.Provider.TerminateServerAsync(
+            Terminate(ProviderHarness.OnUnknown().Service),
+            CancellationToken.None);
+
+        Assert.False(await Harness.State.IsSuspendedAsync(ProviderHarness.ServiceId, CancellationToken.None));
+        Assert.False(await Harness.State.IsAwaitingPowerOnAsync(ProviderHarness.ServiceId, CancellationToken.None));
     }
 
     /// <summary>
@@ -344,11 +379,9 @@ public sealed class DigitalOceanLifecycleTests
         Assert.Equal("s-2vcpu-4gb", droplet.SizeSlug);
         Assert.Equal(80, droplet.DiskGigabytes);
         Assert.Equal("active", droplet.Status);
-        Assert.DoesNotContain(WasRunningTag, droplet.Tags);
+        Assert.False(await IsAwaitingPowerOnAsync());
         Assert.Equal(["shutdown", "resize", "power_on"], Harness.Cloud.ActionTypesPosted(droplet.Id));
-        Assert.Equal(
-            ["POST tags", "POST resources", "POST actions", "POST actions", "POST actions", "DELETE resources"],
-            ChangeRequests());
+        Assert.Equal(["POST actions", "POST actions", "POST actions"], ChangeRequests());
         var resize = Harness.Cloud.Requests.Single(
             request => request.Body.Contains("\"resize\"", StringComparison.Ordinal));
         Assert.Equal("""{"type":"resize","size":"s-2vcpu-4gb","disk":true}""", resize.Body);
@@ -426,7 +459,7 @@ public sealed class DigitalOceanLifecycleTests
     public async Task ChangePlan_SuspendedDroplet_IsRefusedWithAccessDenied()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142", "off");
-        droplet.Tags.Add(SuspendedTag);
+        await Harness.State.SetSuspendedAsync(ProviderHarness.ServiceId, true, CancellationToken.None);
 
         var result = await Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None);
 
@@ -451,14 +484,14 @@ public sealed class DigitalOceanLifecycleTests
             () => Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None));
         Harness.Cloud.Override = null;
         Assert.Equal("off", droplet.Status);
-        Assert.Contains(WasRunningTag, droplet.Tags);
+        Assert.True(await IsAwaitingPowerOnAsync());
 
         var retry = await Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None);
 
         Assert.Equal(PanelOperationOutcome.Succeeded, retry.Outcome);
         Assert.Equal("s-2vcpu-4gb", droplet.SizeSlug);
         Assert.Equal("active", droplet.Status);
-        Assert.DoesNotContain(WasRunningTag, droplet.Tags);
+        Assert.False(await IsAwaitingPowerOnAsync());
     }
 
     /// <summary>
@@ -479,7 +512,7 @@ public sealed class DigitalOceanLifecycleTests
         Assert.Equal(PanelRefusalReason.AccessDenied, result.Reason);
         Assert.Equal("s-1vcpu-2gb", droplet.SizeSlug);
         Assert.Equal("active", droplet.Status);
-        Assert.DoesNotContain(WasRunningTag, droplet.Tags);
+        Assert.False(await IsAwaitingPowerOnAsync());
         Assert.Equal(["shutdown", "resize", "power_on"], Harness.Cloud.ActionTypesPosted(droplet.Id));
     }
 
@@ -501,7 +534,7 @@ public sealed class DigitalOceanLifecycleTests
         Assert.Equal(PanelRefusalReason.AccessDenied, result.Reason);
         Assert.Equal("s-1vcpu-2gb", droplet.SizeSlug);
         Assert.Equal("active", droplet.Status);
-        Assert.DoesNotContain(WasRunningTag, droplet.Tags);
+        Assert.False(await IsAwaitingPowerOnAsync());
         Assert.Equal(["shutdown"], Harness.Cloud.ActionTypesPosted(droplet.Id));
     }
 
@@ -523,27 +556,7 @@ public sealed class DigitalOceanLifecycleTests
 
         Assert.Equal(PanelOperationOutcome.NotFound, result.Outcome);
         Assert.Equal("off", droplet.Status);
-        Assert.Contains(WasRunningTag, droplet.Tags);
-    }
-
-    /// <summary>
-    /// A refused resize whose mark cannot be taken off answers the failure of that step, not the refusal of the resize.
-    /// </summary>
-    [Fact]
-    public async Task ChangePlan_ResizeRefusedAndUnmarkRefused_AnswersTheUnmarkFailure()
-    {
-        var droplet = Harness.Cloud.AddDroplet("web-0142");
-        Harness.Cloud.Override = request => request.Body.Contains("\"resize\"", StringComparison.Ordinal)
-            ? FakeDigitalOcean.Error(HttpStatusCode.Forbidden, "forbidden")
-            : request.Method == HttpMethod.Delete
-                ? FakeDigitalOcean.Error(HttpStatusCode.NotFound, "not_found")
-                : null;
-
-        var result = await Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None);
-
-        Assert.Equal(PanelOperationOutcome.NotFound, result.Outcome);
-        Assert.Equal("active", droplet.Status);
-        Assert.Contains(WasRunningTag, droplet.Tags);
+        Assert.True(await IsAwaitingPowerOnAsync());
     }
 
     /// <summary>
@@ -568,7 +581,7 @@ public sealed class DigitalOceanLifecycleTests
 
         Assert.Equal(PanelOperationOutcome.Succeeded, retry.Outcome);
         Assert.Equal("active", droplet.Status);
-        Assert.DoesNotContain(WasRunningTag, droplet.Tags);
+        Assert.False(await IsAwaitingPowerOnAsync());
     }
 
     /// <summary>
@@ -578,14 +591,13 @@ public sealed class DigitalOceanLifecycleTests
     public async Task ChangePlan_RunningOnThePlanButStillMarked_IsOnlyUnmarked()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142", sizeSlug: "s-2vcpu-4gb");
-        droplet.Tags.Add(WasRunningTag);
-        Harness.Cloud.KnownTags.Add(WasRunningTag);
+        await Harness.State.SetAwaitingPowerOnAsync(ProviderHarness.ServiceId, true, CancellationToken.None);
 
         var result = await Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None);
 
         Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
         Assert.Empty(Harness.Cloud.ActionTypesPosted(droplet.Id));
-        Assert.DoesNotContain(WasRunningTag, droplet.Tags);
+        Assert.False(await IsAwaitingPowerOnAsync());
     }
 
     /// <summary>
@@ -668,5 +680,63 @@ public sealed class DigitalOceanLifecycleTests
             .ToArray();
         Assert.Equal(["""{"type":"shutdown"}""", """{"type":"power_on"}"""], bodies);
         Assert.DoesNotContain(FakeDigitalOcean.Token, string.Concat(bodies), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// With the disk growth switched off in the settings, the resize leaves the disk alone, so the change can be
+    /// undone later.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_DiskGrowthSwitchedOff_SendsDiskFalseAndKeepsTheDisk()
+    {
+        var harness = new ProviderHarness(
+            ProviderHarness.Region,
+            new Dictionary<string, string?> { [DigitalOceanConfigKeys.ResizeDisk] = "false" });
+        var droplet = harness.Cloud.AddDroplet("web-0142");
+
+        var result = await harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        var resize = harness.Cloud.Requests.Single(
+            request => request.Body.Contains("\"resize\"", StringComparison.Ordinal));
+        Assert.Equal("""{"type":"resize","size":"s-2vcpu-4gb","disk":false}""", resize.Body);
+        Assert.Equal(50, droplet.DiskGigabytes);
+        Assert.Equal("active", droplet.Status);
+    }
+
+    /// <summary>
+    /// A setting that cannot be understood refuses the plan change before anything is powered off.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_UnusableSetting_IsRefusedAndNothingIsChanged()
+    {
+        var harness = new ProviderHarness(
+            ProviderHarness.Region,
+            new Dictionary<string, string?> { [DigitalOceanConfigKeys.ResizeDisk] = "sometimes" });
+        var droplet = harness.Cloud.AddDroplet("web-0142");
+
+        var result = await harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.Other, result.Reason);
+        Assert.Empty(harness.Cloud.ActionTypesPosted(droplet.Id));
+        Assert.False(await harness.State.IsAwaitingPowerOnAsync(ProviderHarness.ServiceId, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// A plan change writes nothing on the droplet: no tag is created, put on or taken off it, and a tag a customer
+    /// wrote survives.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_RunningDroplet_NeverTouchesTheTags()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142");
+        droplet.Tags.Add("owner-team");
+
+        await Harness.Provider.ChangePlanAsync(Plan(droplet, "s-2vcpu-4gb"), CancellationToken.None);
+
+        Assert.Equal(["hostpanel-service-42", "owner-team"], droplet.Tags.Order().ToArray());
+        Assert.DoesNotContain(
+            Harness.Cloud.Requests,
+            request => request.Path.Contains("/tags", StringComparison.Ordinal));
     }
 }

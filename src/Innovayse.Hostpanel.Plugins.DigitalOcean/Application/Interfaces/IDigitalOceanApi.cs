@@ -46,17 +46,23 @@ internal interface IDigitalOceanApi
     /// <summary>
     /// Lists the plans (sizes) that can be ordered, every plan once.
     /// </summary>
+    /// <param name="region">
+    /// The slug of the region the plans must be offered in, or <see langword="null"/> for every region.
+    /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The plans; the name of a plan is its slug.</returns>
-    Task<DigitalOceanResult<IReadOnlyList<VirtualServerPlan>>> ListPlansAsync(CancellationToken ct);
+    Task<DigitalOceanResult<IReadOnlyList<VirtualServerPlan>>> ListPlansAsync(string? region, CancellationToken ct);
 
     /// <summary>
     /// Finds a plan by its slug.
     /// </summary>
     /// <param name="slug">The size slug.</param>
+    /// <param name="region">
+    /// The slug of the region the plan must be offered in, or <see langword="null"/> for every region.
+    /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The plan, or <c>NotFound</c> when there is no such plan to order.</returns>
-    Task<DigitalOceanResult<VirtualServerPlan>> FindPlanAsync(string slug, CancellationToken ct);
+    Task<DigitalOceanResult<VirtualServerPlan>> FindPlanAsync(string slug, string? region, CancellationToken ct);
 
     /// <summary>
     /// Lists the distribution images a droplet can be created or rebuilt from, every image once.
@@ -125,29 +131,23 @@ internal interface IDigitalOceanApi
     Task<DigitalOceanResult> DeleteDropletAsync(long id, CancellationToken ct);
 
     /// <summary>
-    /// Puts a tag on a droplet, creating the tag first when the account does not know it yet.
-    /// </summary>
-    /// <param name="id">The platform's id of the droplet.</param>
-    /// <param name="tag">The tag.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>Success, or the refusal.</returns>
-    Task<DigitalOceanResult> AddTagAsync(long id, string tag, CancellationToken ct);
-
-    /// <summary>
-    /// Takes a tag off a droplet.
-    /// </summary>
-    /// <param name="id">The platform's id of the droplet.</param>
-    /// <param name="tag">The tag.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>Success, or the refusal.</returns>
-    Task<DigitalOceanResult> RemoveTagAsync(long id, string tag, CancellationToken ct);
-
-    /// <summary>
-    /// Moves a powered off droplet to another size, growing its disk, and waits for it.
+    /// Moves a powered off droplet to another size and waits for it.
     /// </summary>
     /// <param name="id">The platform's id of the droplet.</param>
     /// <param name="sizeSlug">The slug of the size.</param>
+    /// <param name="growDisk">
+    /// Whether the disk grows to the size of the new plan, which the platform cannot undo.
+    /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Success, or the refusal.</returns>
-    Task<DigitalOceanResult> ResizeAsync(long id, string sizeSlug, CancellationToken ct);
+    Task<DigitalOceanResult> ResizeAsync(long id, string sizeSlug, bool growDisk, CancellationToken ct);
+
+    /// <summary>
+    /// Reads what the monitoring agent of a droplet reported over the last few minutes. A droplet without the agent,
+    /// or a token that may not read metrics, gives readings with no figures.
+    /// </summary>
+    /// <param name="id">The platform's id of the droplet.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The readings; a figure the platform did not report is <see langword="null"/>.</returns>
+    Task<DigitalOceanResult<DigitalOceanReadings>> ReadReadingsAsync(long id, CancellationToken ct);
 }

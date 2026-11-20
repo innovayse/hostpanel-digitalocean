@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
@@ -16,6 +18,16 @@ internal static class DigitalOceanWireMapper
     /// The status word of an image that can be installed.
     /// </summary>
     private const string AvailableImage = "available";
+
+    /// <summary>
+    /// The number of members in a sample: the time and the value.
+    /// </summary>
+    private const int SampleLength = 2;
+
+    /// <summary>
+    /// The position of the value in a sample.
+    /// </summary>
+    private const int ValueIndex = 1;
 
     /// <summary>
     /// Maps a droplet.
@@ -44,17 +56,29 @@ internal static class DigitalOceanWireMapper
             FirstPublic(wire.Networks?.V4, DigitalOceanAddresses.Ipv4),
             FirstPublic(wire.Networks?.V6, DigitalOceanAddresses.Ipv6),
             DigitalOceanSizes.MegabytesToBytes(wire.Memory),
-            DigitalOceanSizes.GigabytesToBytes(wire.Disk));
+            DigitalOceanSizes.GigabytesToBytes(wire.Disk),
+            DigitalOceanSizes.TerabytesToBytes(wire.Size?.Transfer));
     }
 
     /// <summary>
     /// Maps a size to a plan.
     /// </summary>
     /// <param name="wire">The size.</param>
-    /// <returns>The plan, or <see langword="null"/> for a size without a slug or one that cannot be ordered.</returns>
-    public static VirtualServerPlan? ToPlan(DigitalOceanSizeWire wire)
+    /// <param name="region">
+    /// The slug of the region the plan must be offered in, or <see langword="null"/> for every region.
+    /// </param>
+    /// <returns>
+    /// The plan, or <see langword="null"/> for a size without a slug, one that cannot be ordered, or one the region
+    /// does not offer (a size that does not name its regions is not trusted to be offered anywhere).
+    /// </returns>
+    public static VirtualServerPlan? ToPlan(DigitalOceanSizeWire wire, string? region)
     {
         if (string.IsNullOrEmpty(wire.Slug) || wire.Available is not true)
+        {
+            return null;
+        }
+
+        if (region is not null && wire.Regions?.Contains(region, StringComparer.Ordinal) is not true)
         {
             return null;
         }
@@ -101,10 +125,13 @@ internal static class DigitalOceanWireMapper
     /// </summary>
     /// <param name="wire">The answer.</param>
     /// <param name="page">The number of the page the answer is for.</param>
+    /// <param name="region">
+    /// The slug of the region the plans must be offered in, or <see langword="null"/> for every region.
+    /// </param>
     /// <returns>The page.</returns>
-    public static DigitalOceanPage<VirtualServerPlan> ToPlanPage(DigitalOceanSizesWire wire, int page)
+    public static DigitalOceanPage<VirtualServerPlan> ToPlanPage(DigitalOceanSizesWire wire, int page, string? region)
     {
-        var plans = (wire.Sizes ?? []).Select(ToPlan).OfType<VirtualServerPlan>().ToList();
+        var plans = (wire.Sizes ?? []).Select(size => ToPlan(size, region)).OfType<VirtualServerPlan>().ToList();
         return new DigitalOceanPage<VirtualServerPlan>(plans, NextPage(wire.Links, page), wire.Meta?.Total);
     }
 
@@ -118,6 +145,49 @@ internal static class DigitalOceanWireMapper
     {
         var images = (wire.Images ?? []).Select(ToImage).OfType<VirtualServerImage>().ToList();
         return new DigitalOceanPage<VirtualServerImage>(images, NextPage(wire.Links, page), wire.Meta?.Total);
+    }
+
+    /// <summary>
+    /// Maps a metrics answer to its series, keeping the first and the last sample of each. A series with no readable
+    /// sample at either end is left out, so a figure that cannot be read is absent rather than guessed.
+    /// </summary>
+    /// <param name="wire">The answer.</param>
+    /// <param name="labelName">The name of the label that tells the series apart, such as <c>mode</c>.</param>
+    /// <returns>The series; empty when the answer holds none.</returns>
+    public static IReadOnlyList<DigitalOceanMetricSeries> ToSeries(DigitalOceanMetricsWire wire, string labelName)
+    {
+        var series = new List<DigitalOceanMetricSeries>();
+        foreach (var item in wire.Data?.Result ?? [])
+        {
+            if (item.Values is { Count: > 0 } samples
+                && SampleOf(samples[0]) is { } first
+                && SampleOf(samples[^1]) is { } last)
+            {
+                series.Add(new DigitalOceanMetricSeries(item.Metric?.GetValueOrDefault(labelName), first, last));
+            }
+        }
+
+        return series;
+    }
+
+    /// <summary>
+    /// Reads the value of one sample, a pair of a time and the value as text.
+    /// </summary>
+    /// <param name="sample">The pair.</param>
+    /// <returns>The value, or <see langword="null"/> when the pair is not a time and a number as text.</returns>
+    private static double? SampleOf(IReadOnlyList<JsonElement> sample)
+    {
+        if (sample.Count != SampleLength || sample[ValueIndex].ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        var parsed = double.TryParse(
+            sample[ValueIndex].GetString(),
+            NumberStyles.Float,
+            CultureInfo.InvariantCulture,
+            out var value);
+        return parsed && double.IsFinite(value) ? value : null;
     }
 
     /// <summary>

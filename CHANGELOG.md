@@ -6,6 +6,36 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-20
+
+### Added
+
+- Usage now reports the processor load and the memory in use of a running droplet, read from the DigitalOcean
+  monitoring metrics (`/v2/monitoring/metrics/droplet/cpu`, `memory_total` and `memory_available`) over the last five
+  minutes, and the public traffic the size includes as the bandwidth limit. A droplet without the monitoring agent, or
+  a token that may not read metrics, leaves those figures out and the rest of the usage is still answered. A droplet
+  that is off or suspended is not asked for metrics.
+- New settings, all optional: `ipv6` (default on), `monitoring` (default on), `backups` (default off), `vpcUuid`
+  (the private network new droplets join) and `resizeDisk` (default on). They are plugin wide until the SDK can carry
+  options per product. A flag that is not `true` or `false`, or a network id that is not a UUID, makes a create and a
+  plan change refuse with `Other` and send nothing.
+- The plan list and the plan lookup of a create only hold the sizes the configured region offers, so a size that
+  would fail a create with a 422 is never offered. Without a region setting nothing is filtered.
+
+### Changed
+
+- The suspended mark and the mark of a plan change in progress moved out of the droplet tags into the plugin's own
+  store, one key per service (`suspended:<service id>` and `was-running:<service id>`). The plugin no longer creates,
+  puts on or takes off any tag except the service tag written at create, so a tag a customer wrote is never touched and
+  the tag list stays clean. A droplet suspended by an earlier version with the `hostpanel-suspended` tag is not
+  recognised as suspended any more. The host did not call this plugin yet, so no such droplet is expected.
+- The provider takes `IPluginStore` in its public constructor.
+- `ipv6: true` on a create and `disk: true` on a resize are no longer constants but follow the `ipv6` and `resizeDisk`
+  settings, whose defaults keep the old behaviour.
+- The plugin is built on `Hostpanel.Sdk` 3.10.0, pinned as `[3.10.0]`. It uses no member newer than 3.7.0, so
+  `minHostVersion` stays 0.4.0. `serverAccountIdLabel` is not needed for DigitalOcean: one server record is one account
+  and its token, and the manifest leaves the member out on purpose.
+
 ## [1.0.1] - 2026-11-12
 
 ### Changed

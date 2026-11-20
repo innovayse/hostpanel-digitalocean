@@ -30,6 +30,11 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
     private readonly DigitalOceanActionWaiter _waiter;
 
     /// <summary>
+    /// The clock the window of a metrics read ends on.
+    /// </summary>
+    private readonly TimeProvider _time;
+
+    /// <summary>
     /// Initializes the client.
     /// </summary>
     /// <param name="http">The client created by the host's transport for this operation.</param>
@@ -44,6 +49,7 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
         TimeProvider time,
         ILogger logger)
     {
+        _time = time;
         _sender = new DigitalOceanSender(http, endpoint, limits, time, logger);
         _waiter = new DigitalOceanActionWaiter(_sender, time);
     }
@@ -93,20 +99,25 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
     }
 
     /// <inheritdoc/>
-    public Task<DigitalOceanResult<IReadOnlyList<VirtualServerPlan>>> ListPlansAsync(CancellationToken ct)
+    public Task<DigitalOceanResult<IReadOnlyList<VirtualServerPlan>>> ListPlansAsync(
+        string? region,
+        CancellationToken ct)
     {
         return ReadAllAsync<DigitalOceanSizesWire, VirtualServerPlan>(
             DigitalOceanOperations.ListPlans,
             DigitalOceanPaths.Sizes,
             [],
-            DigitalOceanWireMapper.ToPlanPage,
+            (wire, page) => DigitalOceanWireMapper.ToPlanPage(wire, page, region),
             ct);
     }
 
     /// <inheritdoc/>
-    public async Task<DigitalOceanResult<VirtualServerPlan>> FindPlanAsync(string slug, CancellationToken ct)
+    public async Task<DigitalOceanResult<VirtualServerPlan>> FindPlanAsync(
+        string slug,
+        string? region,
+        CancellationToken ct)
     {
-        var plans = await ListPlansAsync(ct);
+        var plans = await ListPlansAsync(region, ct);
         return PickOne(plans, plan => plan.Name == slug);
     }
 
@@ -157,7 +168,10 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
             droplet.SizeSlug,
             droplet.ImageSlug,
             [DigitalOceanTags.ForService(droplet.ServiceId)],
-            true,
+            droplet.Options.Ipv6,
+            droplet.Options.Monitoring,
+            droplet.Options.Backups,
+            droplet.Options.VpcUuid,
             droplet.UserData);
         var call = DigitalOceanCall.Order(DigitalOceanOperations.CreateDroplet, DigitalOceanPaths.Droplets, body);
         var reply = await _sender.SendAsync<DigitalOceanCreateReplyWire>(call, ct);
@@ -245,54 +259,46 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
     }
 
     /// <inheritdoc/>
-    public async Task<DigitalOceanResult> AddTagAsync(long id, string tag, CancellationToken ct)
+    public async Task<DigitalOceanResult<DigitalOceanReadings>> ReadReadingsAsync(long id, CancellationToken ct)
     {
-        var known = await _sender.SendAsync<DigitalOceanTagEnvelopeWire>(
-            DigitalOceanCall.Get(DigitalOceanOperations.GetTag, DigitalOceanPaths.Tag(tag), []),
-            ct);
-        if (known.Failure == DigitalOceanFailure.NotFound)
+        var end = _time.GetUtcNow();
+        var window = new[]
         {
-            var created = await _sender.SendAsync<DigitalOceanTagEnvelopeWire>(
-                DigitalOceanCall.Post(
-                    DigitalOceanOperations.CreateTag,
-                    DigitalOceanPaths.Tags,
-                    new DigitalOceanTagWire(tag)),
-                ct);
-            if (created.Failure is { } notCreated)
-            {
-                return DigitalOceanResult.Fail(notCreated);
-            }
-        }
-        else if (known.Failure is { } notRead)
-        {
-            return DigitalOceanResult.Fail(notRead);
-        }
+            Pair(DigitalOceanQuery.HostId, id.ToString(CultureInfo.InvariantCulture)),
+            Pair(
+                DigitalOceanQuery.Start,
+                (end - DigitalOceanPolling.MetricsWindow).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)),
+            Pair(DigitalOceanQuery.End, end.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)),
+        };
 
-        return await _sender.SendEmptyAsync(
-            DigitalOceanCall.Post(
-                DigitalOceanOperations.TagDroplet,
-                DigitalOceanPaths.TagResources(tag),
-                TagResources(id)),
+        var cpu = await ReadMetricsAsync(DigitalOceanOperations.ReadCpu, DigitalOceanPaths.CpuMetrics, window, ct);
+        var total = await ReadMetricsAsync(
+            DigitalOceanOperations.ReadMemoryTotal,
+            DigitalOceanPaths.MemoryTotalMetrics,
+            window,
             ct);
+        var available = await ReadMetricsAsync(
+            DigitalOceanOperations.ReadMemoryAvailable,
+            DigitalOceanPaths.MemoryAvailableMetrics,
+            window,
+            ct);
+        var modes = DigitalOceanWireMapper.ToSeries(cpu, DigitalOceanMetricLabels.Mode);
+        var totals = DigitalOceanWireMapper.ToSeries(total, DigitalOceanMetricLabels.HostId);
+        var availables = DigitalOceanWireMapper.ToSeries(available, DigitalOceanMetricLabels.HostId);
+        return DigitalOceanResult<DigitalOceanReadings>.Accept(
+            new DigitalOceanReadings(
+                DigitalOceanMetrics.CpuPercent(modes),
+                DigitalOceanMetrics.LatestBytes(totals),
+                DigitalOceanMetrics.LatestBytes(availables)));
     }
 
     /// <inheritdoc/>
-    public Task<DigitalOceanResult> RemoveTagAsync(long id, string tag, CancellationToken ct)
-    {
-        var call = DigitalOceanCall.Delete(
-            DigitalOceanOperations.UntagDroplet,
-            DigitalOceanPaths.TagResources(tag),
-            TagResources(id));
-        return _sender.SendEmptyAsync(call, ct);
-    }
-
-    /// <inheritdoc/>
-    public Task<DigitalOceanResult> ResizeAsync(long id, string sizeSlug, CancellationToken ct)
+    public Task<DigitalOceanResult> ResizeAsync(long id, string sizeSlug, bool growDisk, CancellationToken ct)
     {
         return RunAsync(
             DigitalOceanOperations.Resize,
             id,
-            new DigitalOceanResizeActionWire(DigitalOceanActionTypes.Resize, sizeSlug, true),
+            new DigitalOceanResizeActionWire(DigitalOceanActionTypes.Resize, sizeSlug, growDisk),
             DigitalOceanPolling.Deadline,
             ct);
     }
@@ -324,16 +330,28 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
     }
 
     /// <summary>
-    /// Builds the body that names one droplet as the resource a tag is put on or taken off.
+    /// Reads one metrics answer. A droplet without the monitoring agent, a token that may not read metrics and a
+    /// platform that refuses the window all come back as an answer with no series, because a missing figure is
+    /// not a failure of the usage read; an answer that leaves the outcome unknown is still thrown.
     /// </summary>
-    /// <param name="id">The platform's id of the droplet.</param>
-    /// <returns>The body.</returns>
-    private static DigitalOceanTagResourcesWire TagResources(long id)
+    /// <param name="operation">The label of the call.</param>
+    /// <param name="path">The path of the metric.</param>
+    /// <param name="window">The droplet and the window the figures are wanted for.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The answer, or one with no series.</returns>
+    /// <exception cref="DigitalOceanApiException">
+    /// The platform answered something that leaves the outcome unknown.
+    /// </exception>
+    private async Task<DigitalOceanMetricsWire> ReadMetricsAsync(
+        string operation,
+        string path,
+        IReadOnlyList<KeyValuePair<string, string>> window,
+        CancellationToken ct)
     {
-        var resource = new DigitalOceanTagResourceWire(
-            id.ToString(CultureInfo.InvariantCulture),
-            DigitalOceanActionTypes.DropletResource);
-        return new DigitalOceanTagResourcesWire([resource]);
+        var reply = await _sender.SendAsync<DigitalOceanMetricsWire>(
+            DigitalOceanCall.Probe(operation, path, window),
+            ct);
+        return reply.Failure is null ? reply.Value : new DigitalOceanMetricsWire(null);
     }
 
     /// <summary>

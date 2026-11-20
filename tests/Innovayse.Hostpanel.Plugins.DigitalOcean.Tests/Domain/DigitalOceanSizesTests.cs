@@ -47,4 +47,27 @@ public sealed class DigitalOceanSizesTests
         Assert.Null(DigitalOceanSizes.GigabytesToBytes(-1));
         Assert.Null(DigitalOceanSizes.GigabytesToBytes(long.MaxValue));
     }
+
+    /// <summary>
+    /// The traffic of a size, in terabytes that may be fractions, becomes whole bytes.
+    /// </summary>
+    [Fact]
+    public void TerabytesToBytes_Figure_IsScaled()
+    {
+        Assert.Equal(2_199_023_255_552L, DigitalOceanSizes.TerabytesToBytes(2));
+        Assert.Equal(549_755_813_888L, DigitalOceanSizes.TerabytesToBytes(0.5));
+        Assert.Equal(0L, DigitalOceanSizes.TerabytesToBytes(0));
+    }
+
+    /// <summary>
+    /// A missing, negative, not a number or too large figure gives nothing instead of a wrong number.
+    /// </summary>
+    [Fact]
+    public void TerabytesToBytes_MissingNegativeOrTooLarge_GivesNothing()
+    {
+        Assert.Null(DigitalOceanSizes.TerabytesToBytes(null));
+        Assert.Null(DigitalOceanSizes.TerabytesToBytes(-1));
+        Assert.Null(DigitalOceanSizes.TerabytesToBytes(double.NaN));
+        Assert.Null(DigitalOceanSizes.TerabytesToBytes(double.MaxValue));
+    }
 }

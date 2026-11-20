@@ -47,24 +47,19 @@ internal static class DigitalOceanOperations
     public const string DeleteDroplet = "delete droplet";
 
     /// <summary>
-    /// Reads a tag to learn whether the account knows it.
+    /// Reads the processor time counters of a droplet.
     /// </summary>
-    public const string GetTag = "get tag";
+    public const string ReadCpu = "read processor time";
 
     /// <summary>
-    /// Creates a tag.
+    /// Reads the total memory of a droplet.
     /// </summary>
-    public const string CreateTag = "create tag";
+    public const string ReadMemoryTotal = "read total memory";
 
     /// <summary>
-    /// Puts a tag on a droplet.
+    /// Reads the available memory of a droplet.
     /// </summary>
-    public const string TagDroplet = "tag droplet";
-
-    /// <summary>
-    /// Takes a tag off a droplet.
-    /// </summary>
-    public const string UntagDroplet = "untag droplet";
+    public const string ReadMemoryAvailable = "read available memory";
 
     /// <summary>
     /// Powers a droplet on.

@@ -2,9 +2,9 @@
   "manifestVersion": 2,
   "id": "digitalocean",
   "name": "DigitalOcean",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "author": "Innovayse",
-  "description": "Virtual servers on DigitalOcean: create, start, stop, reboot, suspend, unsuspend, terminate, change plan, usage, plan and image lists and droplet listing.",
+  "description": "Virtual servers on DigitalOcean: create, start, stop, reboot, suspend, unsuspend, terminate, change plan, usage, plan and image lists and droplet listing. Options for IPv6, monitoring, backups, a private network and disk growth.",
   "type": "Provisioning",
   "category": "Hosting / Provisioning",
   "color": "#0080ff",
@@ -34,6 +34,46 @@
       "required": true,
       "description": "The slug of the region new droplets are created in, for example fra1 or nyc3.",
       "placeholder": "fra1"
+    },
+    {
+      "key": "ipv6",
+      "label": "IPv6",
+      "type": "boolean",
+      "required": false,
+      "default": "true",
+      "description": "Give every new droplet an IPv6 address."
+    },
+    {
+      "key": "monitoring",
+      "label": "Monitoring agent",
+      "type": "boolean",
+      "required": false,
+      "default": "true",
+      "description": "Install the DigitalOcean monitoring agent on every new droplet. The usage figures for processor load and memory in use need it."
+    },
+    {
+      "key": "backups",
+      "label": "Automatic backups",
+      "type": "boolean",
+      "required": false,
+      "default": "false",
+      "description": "Turn on automatic backups for every new droplet. DigitalOcean bills them extra."
+    },
+    {
+      "key": "vpcUuid",
+      "label": "Private network",
+      "type": "text",
+      "required": false,
+      "description": "The UUID of the VPC new droplets join. Empty means the default network of the region.",
+      "placeholder": "00000000-0000-0000-0000-000000000000"
+    },
+    {
+      "key": "resizeDisk",
+      "label": "Grow the disk on a plan change",
+      "type": "boolean",
+      "required": false,
+      "default": "true",
+      "description": "Grow the disk to the size of the new plan when a droplet changes plan. DigitalOcean cannot undo this, so the droplet can never move to a plan with a smaller disk afterwards."
     }
   ]
 }

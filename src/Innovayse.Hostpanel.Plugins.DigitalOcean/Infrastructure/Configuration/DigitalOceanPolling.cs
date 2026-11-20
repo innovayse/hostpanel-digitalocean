@@ -24,6 +24,12 @@ internal static class DigitalOceanPolling
     public const int ShutdownSeconds = 60;
 
     /// <summary>
+    /// The length of the window the usage figures are read over, in minutes: long enough for a few samples of the
+    /// monitoring agent, short enough to describe the droplet now.
+    /// </summary>
+    public const int MetricsWindowMinutes = 5;
+
+    /// <summary>
     /// Gets the pause between two reads of a running action.
     /// </summary>
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(IntervalSeconds);
@@ -37,4 +43,9 @@ internal static class DigitalOceanPolling
     /// Gets the longest a wait for a graceful shutdown may last.
     /// </summary>
     public static readonly TimeSpan Shutdown = TimeSpan.FromSeconds(ShutdownSeconds);
+
+    /// <summary>
+    /// Gets the window the usage figures are read over.
+    /// </summary>
+    public static readonly TimeSpan MetricsWindow = TimeSpan.FromMinutes(MetricsWindowMinutes);
 }

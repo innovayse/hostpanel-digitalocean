@@ -23,32 +23,6 @@ public sealed class DigitalOceanTagsTests
     public void Tags_AreValidSlugs()
     {
         Assert.True(DigitalOceanSlugs.IsValid(DigitalOceanTags.ForService(int.MaxValue)));
-        Assert.True(DigitalOceanSlugs.IsValid(DigitalOceanTags.Suspended));
-        Assert.True(DigitalOceanSlugs.IsValid(DigitalOceanTags.WasRunning));
-    }
-
-    /// <summary>
-    /// A droplet is waiting to be powered on again only when it carries the exact plan change mark.
-    /// </summary>
-    [Fact]
-    public void WasRunningBeforeChange_OnlyTheExactTag_Counts()
-    {
-        Assert.True(DigitalOceanTags.WasRunningBeforeChange(["a", "hostpanel-was-running"]));
-        Assert.False(DigitalOceanTags.WasRunningBeforeChange(["hostpanel-was-running-not"]));
-        Assert.False(DigitalOceanTags.WasRunningBeforeChange(["HOSTPANEL-WAS-RUNNING"]));
-        Assert.False(DigitalOceanTags.WasRunningBeforeChange([]));
-    }
-
-    /// <summary>
-    /// A droplet is suspended only when it carries the exact suspended tag.
-    /// </summary>
-    [Fact]
-    public void IsSuspended_OnlyTheExactTag_Counts()
-    {
-        Assert.True(DigitalOceanTags.IsSuspended(["a", "hostpanel-suspended"]));
-        Assert.False(DigitalOceanTags.IsSuspended(["hostpanel-suspended-not"]));
-        Assert.False(DigitalOceanTags.IsSuspended(["HOSTPANEL-SUSPENDED"]));
-        Assert.False(DigitalOceanTags.IsSuspended([]));
     }
 
     /// <summary>
@@ -61,5 +35,20 @@ public sealed class DigitalOceanTagsTests
         Assert.False(DigitalOceanTags.IsOwnedBy(["hostpanel-service-42"], 4));
         Assert.False(DigitalOceanTags.IsOwnedBy(["hostpanel-service-420"], 42));
         Assert.False(DigitalOceanTags.IsOwnedBy([], 42));
+    }
+
+    /// <summary>
+    /// The service of a droplet is read from its service tag, and only from a tag that holds a whole number.
+    /// </summary>
+    [Fact]
+    public void ServiceIdOf_ServiceTag_IsRead()
+    {
+        Assert.Equal(42, DigitalOceanTags.ServiceIdOf(["web", "hostpanel-service-42"]));
+        Assert.Null(DigitalOceanTags.ServiceIdOf(["hostpanel-service-"]));
+        Assert.Null(DigitalOceanTags.ServiceIdOf(["hostpanel-service-4x"]));
+        Assert.Null(DigitalOceanTags.ServiceIdOf(["hostpanel-service--4"]));
+        Assert.Null(DigitalOceanTags.ServiceIdOf(["HOSTPANEL-SERVICE-42"]));
+        Assert.Null(DigitalOceanTags.ServiceIdOf(["customer-tag"]));
+        Assert.Null(DigitalOceanTags.ServiceIdOf([]));
     }
 }

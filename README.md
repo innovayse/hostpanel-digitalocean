@@ -9,32 +9,32 @@ published `Hostpanel.Sdk` package and implements `IVirtualServerPlugin` and `IVi
 
 - Plugin id: `digitalocean`, type `Provisioning`, capabilities `virtualServer` and `virtualServerList`, server module
   `digitalocean`, manifest version 2.
-- SDK: `Hostpanel.Sdk` **3.7.0** from nuget.org, pinned in `Directory.Packages.props`.
+- SDK: `Hostpanel.Sdk` **3.10.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - License: proprietary, all rights reserved by Innovayse (see `LICENSE`).
 
 ## What it does
 
 One plugin instance serves every DigitalOcean account. The host sends the server record with each call and the plugin
-keeps no state. The provisioning reference of a virtual server is its droplet id. A plan is a DigitalOcean size, named
+keeps no state in memory (what it must remember about a service lives in its own store, see below). The provisioning reference of a virtual server is its droplet id. A plan is a DigitalOcean size, named
 by its slug (for example `s-1vcpu-2gb`), and an image is a distribution image, named by its slug (for example
 `ubuntu-24-04-x64`).
 
 | Host operation | DigitalOcean call (API v2) | Notes |
 |---|---|---|
-| Create | `GET /droplets?tag_name=`, `GET /sizes`, `GET /images/{slug}`, `POST /droplets` | Keyed on the droplet name and the tag `hostpanel-service-<service id>`. A droplet the service tagged that holds the name is the earlier attempt: `AlreadyApplied` with its reference, once the platform has finished creating it. DigitalOcean keeps no name unique, so another droplet with the same name does not stop the create. The size and the image are looked up first (`PackageUnknown`, `ImageUnknown`). The call waits for the create action and reads the droplet again for its addresses. The root password and an SSH key reach the droplet in its first boot configuration (cloud-init user data). |
+| Create | `GET /droplets?tag_name=`, `GET /sizes`, `GET /images/{slug}`, `POST /droplets` | Keyed on the droplet name and the tag `hostpanel-service-<service id>`. A droplet the service tagged that holds the name is the earlier attempt: `AlreadyApplied` with its reference, once the platform has finished creating it. DigitalOcean keeps no name unique, so another droplet with the same name does not stop the create. The size, which the configured region must offer, and the image are looked up first (`PackageUnknown`, `ImageUnknown`). The body carries `ipv6`, `monitoring`, `backups` and, when set, `vpc_uuid` from the settings. The call waits for the create action and reads the droplet again for its addresses. The root password and an SSH key reach the droplet in its first boot configuration (cloud-init user data). |
 | Start | `power_on` action | The droplet is read first; one already running is `AlreadyApplied`. A droplet that is new, locked or archived makes the call throw so the host retries. |
 | Stop | `shutdown` action, then `power_off` | The system is asked to shut down and the call waits up to a minute for it. If the shutdown action errors or does not end within that minute, the power is cut with a `power_off` action; a call that times out, cannot reach the platform or cannot read the action leaves the outcome unknown and throws. A droplet that is already off is `AlreadyApplied`. |
 | Reboot | `reboot` action | A soft reboot. A stopped droplet is refused (`Other`). |
-| Suspend, unsuspend | `POST` and `DELETE /tags/hostpanel-suspended/resources`, `shutdown` and `power_off` actions | DigitalOcean has no suspension. Suspend puts the tag `hostpanel-suspended` on the droplet first (creating the tag when the account does not know it), then powers the droplet off as a stop does. Start, reboot and plan change are refused with `AccessDenied` while the tag is on. Unsuspend takes the tag off and does not start the droplet. |
+| Suspend, unsuspend | `shutdown` and `power_off` actions, the plugin's own store | DigitalOcean has no suspension. Suspend writes the key `suspended:<service id>` in the plugin's store first, then powers the droplet off as a stop does. Nothing is written on the droplet: no tag is created, put on or taken off. Start, reboot and plan change are refused with `AccessDenied` while the key is set. Unsuspend removes the key and does not start the droplet. |
 | Terminate | `DELETE /droplets/{id}` | Really deletes the droplet, because DigitalOcean bills it by the hour until it is deleted. Only the platform's own `404` with the error id `not_found` counts as already gone (`AlreadyApplied`). A reference the plugin never issued names no droplet and is `AlreadyApplied` without a request. When the host never got a reference, because a create ended before its answer arrived, the droplets that carry the tag of the service are listed: one is deleted, none is `AlreadyApplied`, and more than one makes the call throw with nothing deleted, as every other operation does. |
 | Rebuild | none | `NotSupported` for a droplet that exists (`NotFound` for one that does not). The rebuild action takes no first boot configuration, so the password the host sends cannot be applied, and the plugin does not pretend. |
-| Change plan | `shutdown` and `power_off`, `resize` with `disk: true`, `power_on` actions, tag `hostpanel-was-running` | The disk grows to the size of the new plan, which cannot be undone, so a plan with a smaller disk than the droplet has is refused. A running droplet is tagged `hostpanel-was-running` before it is powered off and the tag is taken off after it is powered on, so a retry after an interruption, also one that finds the droplet already on the new size, still starts it again. A droplet that was off stays off. When the platform refuses the power off or the resize outright, the droplet is powered on again if it was running and stopped, the tag is taken off, and the refusal is the answer; if putting it back is itself refused, the tag stays and that refusal is the answer. A service the host has no reference for is found by its service tag. |
+| Change plan | `shutdown` and `power_off`, `resize`, `power_on` actions, the plugin's own store | The disk grows to the size of the new plan only when the `resizeDisk` setting is on (the default), which cannot be undone, so a plan with a smaller disk than the droplet has is refused either way. A running droplet is marked with the key `was-running:<service id>` in the plugin's store before it is powered off and the key is removed after it is powered on, so a retry after an interruption, also one that finds the droplet already on the new size, still starts it again. A droplet that was off stays off. When the platform refuses the power off or the resize outright, the droplet is powered on again if it was running and stopped, the key is removed, and the refusal is the answer; if powering it on is itself refused, the key stays and that refusal is the answer. A service the host has no reference for is found by its service tag. |
 | Reset root password | none | `NotSupported` for a droplet that exists. The password reset action mails a generated password to the account owner and cannot set the one the host sends. |
 | Console | none | DigitalOcean offers no console session over its API: `NotSupported`. |
-| Usage | `GET /droplets/{id}` | Power state, and the memory and disk of the size, in bytes. No processor load, no figure in use and no traffic. |
-| Plans, images | `GET /sizes`, `GET /images?type=distribution` | Every page is read. Sizes that cannot be ordered, and images that are private, retired or not available, are left out. |
-| List servers | `GET /droplets` | Pages of 200; the cursor is the next page number. A droplet with the suspended tag is listed as suspended. |
+| Usage | `GET /droplets/{id}`, `GET /monitoring/metrics/droplet/cpu`, `memory_total`, `memory_available` | Power state, and the memory, disk and included traffic of the size in bytes. For a running droplet that is not suspended also the processor load (the share of the growth of the processor time counters that was not idle, over the last five minutes) and the memory in use (total less available). A droplet without the monitoring agent, a token that may not read metrics or an answer the plugin cannot read leave those two figures out; they are not a refusal. No disk in use and no traffic used: DigitalOcean reports traffic only as a rate series and the SDK usage has no place for a series yet. |
+| Plans, images | `GET /sizes`, `GET /images?type=distribution` | Every page is read. Sizes that cannot be ordered, sizes the configured region does not offer (a size that names no regions is not trusted), and images that are private, retired or not available, are left out. With no region setting the sizes are not filtered by region. |
+| List servers | `GET /droplets` | Pages of 200; the cursor is the next page number. A droplet whose service tag names a suspended service is listed as suspended (one read of the plugin's store per tagged droplet). |
 | Test connection | `GET /droplets?per_page=1` | Never throws for a platform that cannot be reached. The count is `meta.total`; DigitalOcean reports no version. |
 
 All calls go through the host's `IPanelTransport`; the plugin never creates its own `HttpClient`. Reads are GET and
@@ -73,7 +73,16 @@ The host server record supplies the **host name** `api.digitalocean.com`, SSL on
 
 | Key | Meaning |
 |---|---|
-| `region` | The slug of the region new droplets are created in, for example `fra1`. Required. A create is refused (`Other`) without a request when it is missing or is not a slug. |
+| `region` | The slug of the region new droplets are created in, for example `fra1`. Required. A create is refused (`Other`) without a request when it is missing or is not a slug. It also narrows the plan list to the sizes the region offers. |
+| `ipv6` | `true` or `false`, default `true`: give new droplets an IPv6 address. |
+| `monitoring` | `true` or `false`, default `true`: install the monitoring agent on new droplets. The processor load and memory in use of the usage need it. |
+| `backups` | `true` or `false`, default `false`: turn on automatic backups for new droplets. DigitalOcean bills them extra. |
+| `vpcUuid` | The UUID of the private network (VPC) new droplets join. Empty means the default network of the region. |
+| `resizeDisk` | `true` or `false`, default `true`: grow the disk to the size of the new plan on a plan change. DigitalOcean cannot undo this. |
+
+The options are plugin wide: the SDK cannot yet pass them per product (tracked in innovayse/hostpanel-sdk#95). A flag that is neither `true` nor `false`, or a network id that is not a UUID, refuses a create and a plan change (`Other`) without a request. `serverAccountIdLabel` is not needed for DigitalOcean: one server record is one account and its API token, so the manifest leaves it out.
+
+The plugin keeps two kinds of mark in the plugin store the host provides, one key per service: `suspended:<service id>` while a service is suspended and `was-running:<service id>` while a plan change has powered a running droplet off. Nothing but the service tag `hostpanel-service-<service id>`, which lets a retried create recognise its own droplet, is ever written on a droplet. The host caps the keys of a plugin store (1000 by default), so that many services suspended or being moved at the same moment is the limit.
 
 ## Behaviour to know
 
@@ -90,9 +99,9 @@ The host server record supplies the **host name** `api.digitalocean.com`, SSL on
 - DigitalOcean keeps no name unique, so two creates for the same service and name that run at the same moment can make
   two droplets, and the plugin does not guard against it.
 - A plan change that is interrupted by a fault or an answer that leaves the outcome unknown leaves the droplet off and
-  tagged `hostpanel-was-running`; the retry finishes the resize if it is not done and starts the droplet again. A plan
-  change the platform refuses outright starts the droplet again and takes the tag off before it answers the refusal, so
-  the tag is left only where a retry is needed.
+  marked with the key `was-running:<service id>` in the plugin store; the retry finishes the resize if it is not done and
+  starts the droplet again. A plan change the platform refuses outright starts the droplet again and removes the key
+  before it answers the refusal, so the key is left only where a retry is needed.
 - After a create whose answer was lost, the platform may not list the new droplet under its service tag at once. The
   tag listing can lag behind a create by a short while, and a retry inside that window finds nothing under the tag, so
   it creates a second droplet that bills. The plugin cannot close the window; a retry should come after it.
@@ -109,14 +118,12 @@ test account before the first release:
 - `GET /droplets?tag_name=` filters by tag and answers an empty list, not a 404, for a tag that does not exist.
 - A droplet created with a tag shows up under `GET /droplets?tag_name=` at once. If the listing lags behind the create,
   a create retried after a lost answer can make a second droplet, and the length of the window is not known.
-- `POST /droplets` accepts `tags` (creating a tag it does not know yet), `ipv6` and `user_data`, answers 202 with the
-  droplet and `links.actions` holding an action whose `rel` is `create`, and the droplet's networks are empty until the
+- `POST /droplets` accepts `tags` (creating a tag it does not know yet), `ipv6`, `monitoring`, `backups`, `vpc_uuid`
+  (left out when not set) and `user_data` as top level members, answers 202 with the droplet and `links.actions` holding an action whose `rel` is `create`, and the droplet's networks are empty until the
   action completed.
 - An action's `status` is `in-progress`, `completed` or `errored`, `GET /actions/{id}` reads it, and a droplet action
   answers 201. The `shutdown` action errors or stays in progress when the system does not shut down.
-- `GET /tags/{name}` answers 404 for a tag that does not exist, `POST /tags` creates it, and `POST` and `DELETE`
-  `/tags/{name}/resources` with `{"resources":[{"resource_id":"<id>","resource_type":"droplet"}]}` answer 204, as does
-  `DELETE /droplets/{id}`.
+- `DELETE /droplets/{id}` answers 204.
 - The error body is `{"id": "...", "message": "..."}` with the ids `not_found` (404), `unauthorized` (401), `forbidden`
   (403) and `unprocessable_entity` (422), and a 404 for a missing droplet carries `not_found`.
 - `cloud-init` on the official distribution images is recent enough to read `chpasswd` with `users` entries of type
@@ -124,13 +131,22 @@ test account before the first release:
   applied.
 - `GET /images/{slug}` finds a public distribution image by its slug, and `GET /images?type=distribution` lists the
   public distributions with `slug`, `public` and a `status` of `available` for the ones that can be installed.
-- `GET /sizes` lists `slug`, `vcpus`, `memory` (megabytes), `disk` (gigabytes) and `available`, and a size that is not
-  offered in the configured region makes the create answer 422.
+- `GET /sizes` lists `slug`, `vcpus`, `memory` (megabytes), `disk` (gigabytes), `transfer` (terabytes), `regions` and
+  `available`, and a size that is not offered in the configured region makes the create answer 422.
 - `resize` with `disk: true` needs a powered off droplet.
 - `GET /droplets` answers `links.pages.next` when there is a next page, accepts `per_page` from 1 up to 200 and reports
   `meta.total`.
-- A droplet reports `locked` while another action holds it, and `size_slug`, `memory` (megabytes) and `disk`
-  (gigabytes).
+- A droplet reports `locked` while another action holds it, and `size_slug`, `memory` (megabytes), `disk` (gigabytes)
+  and a `size` object with `transfer` (terabytes).
+- `GET /monitoring/metrics/droplet/cpu`, `memory_total` and `memory_available` take `host_id`, `start` and `end` (seconds
+  since the epoch) and answer `data.result[]` series with `metric` labels (`mode` for processor time, which is a counter
+  of seconds per mode, one series per mode) and `values` as `[time, "value"]` pairs, memory in bytes. A droplet without
+  the agent answers 422, 404 or an empty result, which the plugin reads as no figure.
+- `resize` with `disk: false` keeps the disk, and still needs a powered off droplet. The plugin refuses a plan with a
+  smaller disk than the droplet has in both cases; verify that `disk: false` may not go to a smaller disk before
+  relaxing it.
+- A size lists every region it is offered in under `regions`, so a size that is not offered in the configured region is
+  recognised from that list, as the plan list and the create rely on.
 
 ## Development
 

@@ -6,9 +6,9 @@ using System.Text.Json;
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Support;
 
 /// <summary>
-/// A small DigitalOcean API written from its documentation: droplets, sizes, images, tags and actions, kept in memory,
-/// with the token check and the error shapes the plugin depends on. It records every request. A test can force any
-/// answer through <see cref="Override"/>. A change takes effect at once and answers an action that needs
+/// A small DigitalOcean API written from its documentation: droplets, sizes, images, metrics and actions, kept in
+/// memory, with the token check and the error shapes the plugin depends on. It records every request. A test can
+/// force any answer through <see cref="Override"/>. A change takes effect at once and answers an action that needs
 /// <see cref="ActionPolls"/> reads before it reports that it completed.
 /// </summary>
 internal sealed class FakeDigitalOcean : HttpMessageHandler
@@ -36,6 +36,16 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
     ];
 
     /// <summary>
+    /// The regions each size is offered in; a size not listed here is offered in both of the regions of the fake.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> SizeRegions = new() { ["s-4vcpu-8gb"] = ["nyc3"] };
+
+    /// <summary>
+    /// The regions of the fake.
+    /// </summary>
+    private static readonly string[] AllRegions = ["fra1", "nyc3"];
+
+    /// <summary>
     /// The actions by id: how many reads they still need before they report that they completed.
     /// </summary>
     private readonly Dictionary<long, int> _pendingReads = [];
@@ -59,11 +69,6 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
     /// Gets the droplets by id.
     /// </summary>
     public Dictionary<long, FakeDroplet> Droplets { get; } = [];
-
-    /// <summary>
-    /// Gets the tags the account knows.
-    /// </summary>
-    public HashSet<string> KnownTags { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Gets every request, in order.
@@ -101,6 +106,26 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
     /// Gets or sets a value indicating whether a shutdown action never ends and leaves the droplet running.
     /// </summary>
     public bool ShutdownHangs { get; set; }
+
+    /// <summary>
+    /// Gets the processor time counters the fake reports, by mode: the first and the last value of the window.
+    /// </summary>
+    public Dictionary<string, (double First, double Last)> CpuModes { get; } = new()
+    {
+        ["idle"] = (100, 160),
+        ["user"] = (10, 25),
+        ["system"] = (5, 15),
+    };
+
+    /// <summary>
+    /// Gets or sets the total memory the fake reports, in bytes, or <see langword="null"/> for none.
+    /// </summary>
+    public double? MemoryTotalBytes { get; set; } = 2_000_000_000;
+
+    /// <summary>
+    /// Gets or sets the available memory the fake reports, in bytes, or <see langword="null"/> for none.
+    /// </summary>
+    public double? MemoryAvailableBytes { get; set; } = 500_000_000;
 
     /// <summary>
     /// Gets or sets the token the fake accepts.
@@ -161,7 +186,6 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
         {
             var tag = "hostpanel-service-" + id.ToString(CultureInfo.InvariantCulture);
             droplet.Tags.Add(tag);
-            KnownTags.Add(tag);
         }
 
         Droplets[droplet.Id] = droplet;
@@ -320,6 +344,7 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
             ["memory"] = droplet.MemoryMegabytes,
             ["disk"] = droplet.DiskGigabytes,
             ["networks"] = new Dictionary<string, object?> { ["v4"] = v4, ["v6"] = v6 },
+            ["size"] = new Dictionary<string, object?> { ["transfer"] = droplet.TransferTerabytes },
         };
     }
 
@@ -349,6 +374,8 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
             ["memory"] = size.Memory,
             ["disk"] = size.Disk,
             ["available"] = size.Available,
+            ["transfer"] = 2.0,
+            ["regions"] = SizeRegions.GetValueOrDefault(size.Slug, AllRegions),
         };
     }
 
@@ -447,10 +474,7 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
             ("GET", ["sizes"]) => Page("sizes", SizeTable.Select(SizeJson).ToList(), request.Query),
             ("GET", ["images"]) => Page("images", AllImages(), request.Query),
             ("GET", ["images", var slug]) => ReadImage(slug),
-            ("GET", ["tags", var tag]) => ReadTag(tag),
-            ("POST", ["tags"]) => CreateTag(request),
-            ("POST", ["tags", var tag, "resources"]) => ChangeTag(tag, request, true),
-            ("DELETE", ["tags", var tag, "resources"]) => ChangeTag(tag, request, false),
+            ("GET", ["monitoring", "metrics", "droplet", var metric]) => ReadMetric(metric, request),
             _ => Error(HttpStatusCode.NotFound, "not_found"),
         };
     }
@@ -485,19 +509,6 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
     }
 
     /// <summary>
-    /// Describes one tag, or answers not found when the account does not know it.
-    /// </summary>
-    /// <param name="tag">The tag.</param>
-    /// <returns>The answer.</returns>
-    private HttpResponseMessage ReadTag(string tag)
-    {
-        var description = new Dictionary<string, object?> { ["name"] = tag };
-        return KnownTags.Contains(tag)
-            ? Json(HttpStatusCode.OK, new Dictionary<string, object?> { ["tag"] = description })
-            : Error(HttpStatusCode.NotFound, "not_found");
-    }
-
-    /// <summary>
     /// Lists droplets, filtered by tag when asked.
     /// </summary>
     /// <param name="request">The request.</param>
@@ -508,6 +519,79 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
             .OrderBy(droplet => droplet.Id)
             .Where(droplet => !request.Query.TryGetValue("tag_name", out var tag) || droplet.Tags.Contains(tag));
         return Page("droplets", all.Select(droplet => DropletJson(droplet)).ToList(), request.Query);
+    }
+
+    /// <summary>
+    /// Answers a metrics request for one metric, with the figures the test set.
+    /// </summary>
+    /// <param name="metric">The last segment of the path, such as <c>cpu</c> or <c>memory_total</c>.</param>
+    /// <param name="request">The request, which names the droplet by <c>host_id</c>.</param>
+    /// <returns>The answer, or not found for a metric the fake does not have.</returns>
+    private HttpResponseMessage ReadMetric(string metric, RecordedRequest request)
+    {
+        var host = request.Query.GetValueOrDefault("host_id", string.Empty);
+        var series = metric switch
+        {
+            "cpu" => CpuModes
+                .Select(mode => MetricSeries(host, "mode", mode.Key, mode.Value.First, mode.Value.Last))
+                .ToList(),
+            "memory_total" => MemorySeries(host, MemoryTotalBytes),
+            "memory_available" => MemorySeries(host, MemoryAvailableBytes),
+            _ => null,
+        };
+        return series is null
+            ? Error(HttpStatusCode.NotFound, "not_found")
+            : Json(
+                HttpStatusCode.OK,
+                new Dictionary<string, object?>
+                {
+                    ["status"] = "success",
+                    ["data"] = new Dictionary<string, object?> { ["resultType"] = "matrix", ["result"] = series },
+                });
+    }
+
+    /// <summary>
+    /// Describes the series of a memory metric.
+    /// </summary>
+    /// <param name="host">The droplet id.</param>
+    /// <param name="value">The value in bytes, or <see langword="null"/> for a droplet that reports none.</param>
+    /// <returns>No series, or one with two samples.</returns>
+    private static List<Dictionary<string, object?>> MemorySeries(string host, double? value)
+    {
+        return value is { } bytes ? [MetricSeries(host, null, null, bytes, bytes)] : [];
+    }
+
+    /// <summary>
+    /// Describes one series of a metrics answer.
+    /// </summary>
+    /// <param name="host">The droplet id.</param>
+    /// <param name="label">The name of the extra label, or <see langword="null"/> for none.</param>
+    /// <param name="labelValue">The value of the extra label.</param>
+    /// <param name="first">The first value of the window.</param>
+    /// <param name="last">The last value of the window.</param>
+    /// <returns>The series with two samples, the values written as text as the platform writes them.</returns>
+    private static Dictionary<string, object?> MetricSeries(
+        string host,
+        string? label,
+        string? labelValue,
+        double first,
+        double last)
+    {
+        var labels = new Dictionary<string, object?> { ["host_id"] = host };
+        if (label is not null)
+        {
+            labels[label] = labelValue;
+        }
+
+        return new Dictionary<string, object?>
+        {
+            ["metric"] = labels,
+            ["values"] = new[]
+            {
+                new object[] { 1_700_000_000, first.ToString("R", CultureInfo.InvariantCulture) },
+                new object[] { 1_700_000_300, last.ToString("R", CultureInfo.InvariantCulture) },
+            },
+        };
     }
 
     /// <summary>
@@ -544,11 +628,14 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
         droplet.Image = image;
         droplet.Region = root.GetProperty("region").GetString();
         droplet.UserData = root.TryGetProperty("user_data", out var userData) ? userData.GetString() : null;
+        droplet.Ipv6 = root.GetProperty("ipv6").GetBoolean();
+        droplet.Monitoring = root.GetProperty("monitoring").GetBoolean();
+        droplet.Backups = root.GetProperty("backups").GetBoolean();
+        droplet.VpcUuid = root.TryGetProperty("vpc_uuid", out var vpc) ? vpc.GetString() : null;
         foreach (var tag in root.GetProperty("tags").EnumerateArray())
         {
             var name = tag.GetString() ?? string.Empty;
             droplet.Tags.Add(name);
-            KnownTags.Add(name);
         }
 
         return Json(
@@ -574,57 +661,6 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
     private HttpResponseMessage DeleteDroplet(FakeDroplet droplet)
     {
         Droplets.Remove(droplet.Id);
-        return new HttpResponseMessage(HttpStatusCode.NoContent);
-    }
-
-    /// <summary>
-    /// Creates a tag.
-    /// </summary>
-    /// <param name="request">The request.</param>
-    /// <returns>The answer.</returns>
-    private HttpResponseMessage CreateTag(RecordedRequest request)
-    {
-        using var body = JsonDocument.Parse(request.Body);
-        var name = body.RootElement.GetProperty("name").GetString() ?? string.Empty;
-        KnownTags.Add(name);
-        return Json(
-            HttpStatusCode.Created,
-            new Dictionary<string, object?> { ["tag"] = new Dictionary<string, object?> { ["name"] = name } });
-    }
-
-    /// <summary>
-    /// Puts a tag on droplets or takes it off.
-    /// </summary>
-    /// <param name="tag">The tag.</param>
-    /// <param name="request">The request.</param>
-    /// <param name="add"><see langword="true"/> to put the tag on, <see langword="false"/> to take it off.</param>
-    /// <returns>The answer, which has no body.</returns>
-    private HttpResponseMessage ChangeTag(string tag, RecordedRequest request, bool add)
-    {
-        if (!KnownTags.Contains(tag))
-        {
-            return Error(HttpStatusCode.NotFound, "not_found");
-        }
-
-        using var body = JsonDocument.Parse(request.Body);
-        foreach (var resource in body.RootElement.GetProperty("resources").EnumerateArray())
-        {
-            var id = long.Parse(resource.GetProperty("resource_id").GetString() ?? "0", CultureInfo.InvariantCulture);
-            if (!Droplets.TryGetValue(id, out var droplet))
-            {
-                return Error(HttpStatusCode.NotFound, "not_found");
-            }
-
-            if (add && !droplet.Tags.Contains(tag))
-            {
-                droplet.Tags.Add(tag);
-            }
-            else if (!add)
-            {
-                droplet.Tags.Remove(tag);
-            }
-        }
-
         return new HttpResponseMessage(HttpStatusCode.NoContent);
     }
 

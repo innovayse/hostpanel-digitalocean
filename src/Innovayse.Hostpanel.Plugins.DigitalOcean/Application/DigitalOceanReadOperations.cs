@@ -21,18 +21,26 @@ internal sealed class DigitalOceanReadOperations
     private readonly TimeProvider _time;
 
     /// <summary>
+    /// Where the suspension of a service is kept.
+    /// </summary>
+    private readonly IDigitalOceanServiceState _state;
+
+    /// <summary>
     /// Initializes the operations.
     /// </summary>
     /// <param name="time">The clock the usage figures are stamped with.</param>
-    public DigitalOceanReadOperations(TimeProvider time)
+    /// <param name="state">Where the suspension of a service is kept.</param>
+    public DigitalOceanReadOperations(TimeProvider time, IDigitalOceanServiceState state)
     {
         _time = time;
+        _state = state;
     }
 
     /// <summary>
-    /// Reads the figures the platform reports for a droplet: the power state and the memory and disk the size gives.
-    /// DigitalOcean reports no memory or disk in use, no traffic used and no processor load in the droplet itself, so
-    /// those figures are absent.
+    /// Reads the figures of a droplet: the power state, the memory, disk and traffic the size gives, and, for a droplet
+    /// that runs, the processor load and the memory in use that its monitoring agent reported over the last minutes.
+    /// DigitalOcean reports no disk in use and no traffic used, so those figures are absent. A droplet without the
+    /// agent has no processor or memory figures in use; that is not a refusal.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="service">The service and its droplet.</param>
@@ -53,16 +61,24 @@ internal sealed class DigitalOceanReadOperations
         }
 
         var droplet = loaded.Value;
+        var suspended = await _state.IsSuspendedAsync(service.ServiceId, ct);
+        var readings = new DigitalOceanReadings(null, null, null);
+        if (!suspended && droplet.Status == DigitalOceanDropletStatus.Active)
+        {
+            var read = await api.ReadReadingsAsync(droplet.Id, ct);
+            readings = read.Failure is null ? read.Value : readings;
+        }
+
         return ValueResult<VirtualServerUsage, PanelRefusalReason>.Done(
             new VirtualServerUsage(
-                droplet.PowerState,
-                null,
-                null,
-                droplet.MemoryBytes,
+                suspended ? VirtualServerPowerState.Suspended : droplet.PowerState,
+                readings.CpuPercent,
+                readings.MemoryUsedBytes,
+                readings.MemoryTotalBytes ?? droplet.MemoryBytes,
                 null,
                 droplet.DiskBytes,
                 null,
-                null,
+                droplet.TransferBytes,
                 _time.GetUtcNow()));
     }
 
@@ -90,6 +106,9 @@ internal sealed class DigitalOceanReadOperations
     /// Lists the plans.
     /// </summary>
     /// <param name="api">The client of the account.</param>
+    /// <param name="region">
+    /// The slug of the region the plans must be offered in, or <see langword="null"/> for every region.
+    /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Every plan once, or a refusal.</returns>
     /// <exception cref="DigitalOceanApiException">
@@ -97,9 +116,10 @@ internal sealed class DigitalOceanReadOperations
     /// </exception>
     public async Task<ValueResult<IReadOnlyList<VirtualServerPlan>, PanelRefusalReason>> ListPlansAsync(
         IDigitalOceanApi api,
+        string? region,
         CancellationToken ct)
     {
-        var plans = await api.ListPlansAsync(ct);
+        var plans = await api.ListPlansAsync(region, ct);
         return plans.Failure is { } failure
             ? ValueResult<IReadOnlyList<VirtualServerPlan>, PanelRefusalReason>.Refused(
                 DigitalOceanErrors.ToRefusal(failure))
@@ -138,14 +158,17 @@ internal sealed class DigitalOceanReadOperations
             return PanelAccountListResult.Refused(DigitalOceanErrors.ToRefusal(failure));
         }
 
-        var accounts = listed.Value.Items
-            .Select(droplet => new PanelAccount(
+        var accounts = new List<PanelAccount>();
+        foreach (var droplet in listed.Value.Items)
+        {
+            accounts.Add(new PanelAccount(
                 droplet.Reference,
                 droplet.Name,
-                droplet.IsSuspended ? PanelAccountStatus.Suspended : PanelAccountStatus.Active,
+                await IsSuspendedAsync(droplet, ct) ? PanelAccountStatus.Suspended : PanelAccountStatus.Active,
                 droplet.SizeSlug,
-                null))
-            .ToList();
+                null));
+        }
+
         return PanelAccountListResult.Page(accounts, listed.Value.NextPage?.ToString(CultureInfo.InvariantCulture));
     }
 
@@ -180,6 +203,19 @@ internal sealed class DigitalOceanReadOperations
         {
             return PanelConnectionTestResult.Failed(PanelConnectionOutcome.Unreachable);
         }
+    }
+
+    /// <summary>
+    /// Tells whether the host suspended the service a droplet was created for. A droplet no service of this plugin
+    /// created (it carries no service tag) is never suspended.
+    /// </summary>
+    /// <param name="droplet">The droplet.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns><see langword="true"/> when the service of the droplet is suspended.</returns>
+    private async Task<bool> IsSuspendedAsync(DigitalOceanDroplet droplet, CancellationToken ct)
+    {
+        return DigitalOceanTags.ServiceIdOf(droplet.Tags) is { } serviceId
+            && await _state.IsSuspendedAsync(serviceId, ct);
     }
 
     /// <summary>

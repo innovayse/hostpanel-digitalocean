@@ -2,8 +2,10 @@ using Hostpanel.Sdk.Base;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Provisioning;
 using Hostpanel.Sdk.Plugins.Results;
+using Hostpanel.Sdk.Plugins.Store;
 using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Application.Interfaces;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 using Microsoft.Extensions.Configuration;
@@ -14,7 +16,8 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Application;
 /// <summary>
 /// DigitalOcean as a Hostpanel virtual server plugin (<see cref="IVirtualServerPlugin"/>, with the server listing of
 /// <see cref="IVirtualServerListPlugin"/>). One instance serves every DigitalOcean account: each call carries its
-/// server record, whose API token is the account token, and the plugin keeps no state between calls. The provisioning
+/// server record, whose API token is the account token, and the plugin keeps no state in memory between calls; what it
+/// must remember about a service (suspended, powered off by a plan change) is in its own store. The provisioning
 /// reference of a virtual server is its droplet id. A create is keyed on the droplet name the host chose and stored
 /// before the first call, together with a tag that names the service, so a repeated create finds the droplet and
 /// answers <see cref="PanelOperationOutcome.AlreadyApplied"/>.
@@ -69,11 +72,15 @@ public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase,
     /// </param>
     /// <param name="logger">Structured logger.</param>
     /// <param name="transport">The host's transport, which creates the client every request is sent on.</param>
+    /// <param name="store">
+    /// The plugin's own store, where the suspension of a service and a plan change in progress are kept.
+    /// </param>
     public DigitalOceanProvisioningProvider(
         IConfiguration configuration,
         ILogger<DigitalOceanProvisioningProvider> logger,
-        IPanelTransport transport)
-        : this(configuration, logger, transport, TimeProvider.System)
+        IPanelTransport transport,
+        IPluginStore store)
+        : this(configuration, logger, transport, store, TimeProvider.System)
     {
     }
 
@@ -83,19 +90,22 @@ public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase,
     /// <param name="configuration">The configuration the host composed for this plugin.</param>
     /// <param name="logger">Structured logger.</param>
     /// <param name="transport">The host's transport.</param>
+    /// <param name="store">The plugin's own store.</param>
     /// <param name="time">The clock the waits and the usage figures are measured on.</param>
     internal DigitalOceanProvisioningProvider(
         IConfiguration configuration,
         ILogger<DigitalOceanProvisioningProvider> logger,
         IPanelTransport transport,
+        IPluginStore store,
         TimeProvider time)
         : base(PluginId, configuration, logger)
     {
         _transport = transport;
         _time = time;
-        _power = new DigitalOceanPowerOperations(logger);
-        _lifecycle = new DigitalOceanLifecycleOperations(logger);
-        _reads = new DigitalOceanReadOperations(time);
+        var state = new DigitalOceanServiceState(store);
+        _power = new DigitalOceanPowerOperations(logger, state);
+        _lifecycle = new DigitalOceanLifecycleOperations(logger, state);
+        _reads = new DigitalOceanReadOperations(time, state);
     }
 
     /// <inheritdoc/>
@@ -106,7 +116,7 @@ public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase,
         return OnAccountAsync(
             context.Server,
             Denied<VirtualServerInstance>(),
-            api => _lifecycle.CreateAsync(api, context, GetConfig(DigitalOceanConfigKeys.Region)?.Trim(), ct));
+            api => _lifecycle.CreateAsync(api, context, ReadSettings(), ct));
     }
 
     /// <inheritdoc/>
@@ -162,7 +172,10 @@ public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase,
     /// <inheritdoc/>
     public Task<PanelActionResult> ChangePlanAsync(PanelChangePackageContext context, CancellationToken ct)
     {
-        return OnAccountAsync(context.Server, DeniedAction(), api => _lifecycle.ChangePlanAsync(api, context, ct));
+        return OnAccountAsync(
+            context.Server,
+            DeniedAction(),
+            api => _lifecycle.ChangePlanAsync(api, context, ReadSettings(), ct));
     }
 
     /// <inheritdoc/>
@@ -214,7 +227,7 @@ public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase,
         return OnAccountAsync(
             context.Server,
             Denied<IReadOnlyList<VirtualServerPlan>>(),
-            api => _reads.ListPlansAsync(api, ct));
+            api => _reads.ListPlansAsync(api, ReadSettings()?.Region, ct));
     }
 
     /// <inheritdoc/>
@@ -235,6 +248,21 @@ public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase,
             context.Server,
             PanelAccountListResult.Refused(PanelRefusalReason.AccessDenied),
             api => _reads.ListServersAsync(api, context.Cursor, ct));
+    }
+
+    /// <summary>
+    /// Reads the settings the operator saved for the plugin.
+    /// </summary>
+    /// <returns>The settings, or <see langword="null"/> when one of them cannot be understood.</returns>
+    private DigitalOceanSettings? ReadSettings()
+    {
+        return DigitalOceanSettings.Read(
+            GetConfig(DigitalOceanConfigKeys.Region),
+            GetConfig(DigitalOceanConfigKeys.Ipv6),
+            GetConfig(DigitalOceanConfigKeys.Monitoring),
+            GetConfig(DigitalOceanConfigKeys.Backups),
+            GetConfig(DigitalOceanConfigKeys.VpcUuid),
+            GetConfig(DigitalOceanConfigKeys.ResizeDisk));
     }
 
     /// <summary>

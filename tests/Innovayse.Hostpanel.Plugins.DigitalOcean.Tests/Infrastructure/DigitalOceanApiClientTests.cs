@@ -257,18 +257,6 @@ public sealed class DigitalOceanApiClientTests
     }
 
     /// <summary>
-    /// Taking a tag off, which carries no body either, needs exactly HTTP 204 too.
-    /// </summary>
-    [Fact]
-    public async Task RemoveTag_AnsweredOtherThan204_Throws()
-    {
-        Cloud.Override = _ => new HttpResponseMessage(HttpStatusCode.Accepted);
-
-        await Assert.ThrowsAsync<DigitalOceanApiException>(
-            () => Client().RemoveTagAsync(1, "hostpanel-suspended", CancellationToken.None));
-    }
-
-    /// <summary>
     /// The droplets of a service are asked for by the tag of the service, and only those whose own tags name the
     /// service are handed on.
     /// </summary>
@@ -303,44 +291,110 @@ public sealed class DigitalOceanApiClientTests
     }
 
     /// <summary>
-    /// A tag the account does not know is created first, and the droplet is tagged with a JSON body, never an address.
+    /// The readings of a droplet are worked out of three metrics answers: the load from the growth of the processor
+    /// counters and the memory from the latest values.
     /// </summary>
     [Fact]
-    public async Task AddTag_UnknownTag_IsCreatedThenPutOnTheDroplet()
+    public async Task ReadReadings_MetricsAnswers_AreWorkedOutIntoFigures()
     {
         var droplet = Cloud.AddDroplet("web-0142");
 
-        var result = await Client().AddTagAsync(droplet.Id, "hostpanel-suspended", CancellationToken.None);
+        var result = await Client().ReadReadingsAsync(droplet.Id, CancellationToken.None);
 
         Assert.Null(result.Failure);
-        Assert.Equal(
-            ["GET /v2/tags/hostpanel-suspended", "POST /v2/tags", "POST /v2/tags/hostpanel-suspended/resources"],
-            Cloud.Requests.Select(request => $"{request.Method} {request.Path}").ToArray());
-        Assert.Equal("""{"name":"hostpanel-suspended"}""", Cloud.Requests[1].Body);
-        Assert.Equal(
-            $$"""{"resources":[{"resource_id":"{{droplet.Id}}","resource_type":"droplet"}]}""",
-            Cloud.Requests[2].Body);
+        Assert.Equal(29.41, result.Value.CpuPercent);
+        Assert.Equal(2_000_000_000L, result.Value.MemoryTotalBytes);
+        Assert.Equal(500_000_000L, result.Value.MemoryAvailableBytes);
+        Assert.Equal(1_500_000_000L, result.Value.MemoryUsedBytes);
+        Assert.All(Cloud.Requests, request => Assert.Equal(HttpMethod.Get, request.Method));
     }
 
     /// <summary>
-    /// A tag is taken off with a DELETE that carries the same body.
+    /// A sample that is not a number written as text is not read, so its figure is absent instead of wrong.
     /// </summary>
     [Fact]
-    public async Task RemoveTag_IsADeleteWithTheResourcesBody()
+    public async Task ReadReadings_UnreadableSamples_LeaveTheFiguresOut()
     {
         var droplet = Cloud.AddDroplet("web-0142");
-        droplet.Tags.Add("hostpanel-suspended");
-        Cloud.KnownTags.Add("hostpanel-suspended");
+        Cloud.Override = request => request.Path.Contains("/monitoring/", StringComparison.Ordinal)
+            ? FakeDigitalOcean.Json(
+                HttpStatusCode.OK,
+                new Dictionary<string, object?>
+                {
+                    ["data"] = new Dictionary<string, object?>
+                    {
+                        ["result"] = new[]
+                        {
+                            new Dictionary<string, object?>
+                            {
+                                ["metric"] = new Dictionary<string, object?> { ["mode"] = "idle" },
+                                ["values"] = new[]
+                                {
+                                    new object[] { 1, 5 },
+                                    new object[] { 2, "x" },
+                                    new object[] { 3 },
+                                },
+                            },
+                        },
+                    },
+                })
+            : null;
 
-        var result = await Client().RemoveTagAsync(droplet.Id, "hostpanel-suspended", CancellationToken.None);
+        var result = await Client().ReadReadingsAsync(droplet.Id, CancellationToken.None);
 
-        Assert.Null(result.Failure);
-        var request = Cloud.Requests.Single();
-        Assert.Equal(HttpMethod.Delete, request.Method);
+        Assert.Null(result.Value.CpuPercent);
+        Assert.Null(result.Value.MemoryTotalBytes);
+        Assert.Null(result.Value.MemoryAvailableBytes);
+    }
+
+    /// <summary>
+    /// Sizes are listed with the region they must be offered in: a size that does not name the region, or names no
+    /// regions at all, is left out.
+    /// </summary>
+    [Fact]
+    public async Task ListPlans_WithARegion_KeepsOnlyTheSizesThatRegionOffers()
+    {
+        var all = await Client().ListPlansAsync(null, CancellationToken.None);
+        var frankfurt = await Client().ListPlansAsync("fra1", CancellationToken.None);
+        var unknown = await Client().ListPlansAsync("xyz9", CancellationToken.None);
+
+        Assert.Equal(4, all.Value.Count);
         Assert.Equal(
-            $$"""{"resources":[{"resource_id":"{{droplet.Id}}","resource_type":"droplet"}]}""",
-            request.Body);
-        Assert.DoesNotContain("hostpanel-suspended", droplet.Tags);
+            ["s-1vcpu-1gb", "s-1vcpu-2gb", "s-2vcpu-4gb"],
+            frankfurt.Value.Select(plan => plan.Name).ToArray());
+        Assert.Empty(unknown.Value);
+    }
+
+    /// <summary>
+    /// Finding a plan honours the region too, so a size the region does not offer is not found.
+    /// </summary>
+    [Fact]
+    public async Task FindPlan_SizeNotOfferedInTheRegion_IsNotFound()
+    {
+        var offered = await Client().FindPlanAsync("s-4vcpu-8gb", "nyc3", CancellationToken.None);
+        var missing = await Client().FindPlanAsync("s-4vcpu-8gb", "fra1", CancellationToken.None);
+
+        Assert.Equal("s-4vcpu-8gb", offered.Value.Name);
+        Assert.Equal(DigitalOceanFailure.NotFound, missing.Failure);
+    }
+
+    /// <summary>
+    /// A resize carries the choice of the operator about the disk in its body.
+    /// </summary>
+    /// <param name="growDisk">Whether the disk grows.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Resize_Body_CarriesTheDiskChoice(bool growDisk)
+    {
+        var droplet = Cloud.AddDroplet("web-0142", "off");
+
+        await Client().ResizeAsync(droplet.Id, "s-2vcpu-4gb", growDisk, CancellationToken.None);
+
+        var body = Cloud.Requests.Single(request => request.Method == HttpMethod.Post).Body;
+        Assert.Equal(
+            $$"""{"type":"resize","size":"s-2vcpu-4gb","disk":{{(growDisk ? "true" : "false")}}}""",
+            body);
     }
 
     /// <summary>
@@ -624,7 +678,14 @@ public sealed class DigitalOceanApiClientTests
         Cloud.Override = request => request.Method == HttpMethod.Post
             ? FakeDigitalOcean.Json(HttpStatusCode.Accepted, new Dictionary<string, object?>())
             : null;
-        var order = new DigitalOceanNewDroplet("web-0142", "fra1", "s-1vcpu-2gb", "ubuntu-24-04-x64", 42, "data");
+        var order = new DigitalOceanNewDroplet(
+            "web-0142",
+            "fra1",
+            "s-1vcpu-2gb",
+            "ubuntu-24-04-x64",
+            42,
+            "data",
+            new DigitalOceanDropletOptions(true, true, false, null));
 
         await Assert.ThrowsAsync<DigitalOceanApiException>(
             () => Client().CreateDropletAsync(order, CancellationToken.None));
@@ -638,14 +699,15 @@ public sealed class DigitalOceanApiClientTests
     {
         var droplet = Cloud.AddDroplet("web-0142", "off", 42, "s-2vcpu-4gb");
         droplet.Locked = true;
-        droplet.Tags.Add("hostpanel-suspended");
+        droplet.Tags.Add("owner-team");
 
         var result = await Client().GetDropletAsync(droplet.Id, CancellationToken.None);
 
         var mapped = result.Value;
         Assert.Equal(DigitalOceanDropletStatus.Off, mapped.Status);
         Assert.Equal("s-2vcpu-4gb", mapped.SizeSlug);
-        Assert.Equal(["hostpanel-service-42", "hostpanel-suspended"], mapped.Tags.ToArray());
+        Assert.Equal(["hostpanel-service-42", "owner-team"], mapped.Tags.ToArray());
+        Assert.Equal(2L * 1_099_511_627_776, mapped.TransferBytes);
         Assert.True(mapped.Locked);
         Assert.Equal(80L * 1_073_741_824, mapped.DiskBytes);
         Assert.Equal(4096L * 1_048_576, mapped.MemoryBytes);

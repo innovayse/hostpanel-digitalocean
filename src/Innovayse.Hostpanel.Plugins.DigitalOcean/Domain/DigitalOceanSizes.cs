@@ -16,6 +16,11 @@ internal static class DigitalOceanSizes
     public const long BytesPerGigabyte = 1_073_741_824;
 
     /// <summary>
+    /// The number of bytes in one terabyte as the plugin counts them (1024 * 1024 * 1024 * 1024).
+    /// </summary>
+    public const long BytesPerTerabyte = 1_099_511_627_776;
+
+    /// <summary>
     /// Converts a memory figure DigitalOcean reported, in megabytes, to whole bytes.
     /// </summary>
     /// <param name="megabytes">The figure, or <see langword="null"/> when the answer had none.</param>
@@ -37,6 +42,25 @@ internal static class DigitalOceanSizes
     public static long? GigabytesToBytes(long? gigabytes)
     {
         return Scale(gigabytes, BytesPerGigabyte);
+    }
+
+    /// <summary>
+    /// Converts the traffic a size includes, which DigitalOcean reports in terabytes and may give as a fraction, to
+    /// whole bytes.
+    /// </summary>
+    /// <param name="terabytes">The figure, or <see langword="null"/> when the answer had none.</param>
+    /// <returns>
+    /// The size in bytes, or <see langword="null"/> when there is no usable figure (missing, negative, not a number or
+    /// too large).
+    /// </returns>
+    public static long? TerabytesToBytes(double? terabytes)
+    {
+        if (terabytes is not { } value || double.IsNaN(value) || value < 0 || value > long.MaxValue / BytesPerTerabyte)
+        {
+            return null;
+        }
+
+        return (long)(value * BytesPerTerabyte);
     }
 
     /// <summary>

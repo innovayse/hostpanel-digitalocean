@@ -1,7 +1,7 @@
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 
 /// <summary>
-/// The <c>type</c> words of the droplet actions the plugin posts, and the kind of resource a tag is put on.
+/// The <c>type</c> words of the droplet actions the plugin posts.
 /// </summary>
 internal static class DigitalOceanActionTypes
 {
@@ -29,11 +29,6 @@ internal static class DigitalOceanActionTypes
     /// The action that moves a droplet to another size.
     /// </summary>
     public const string Resize = "resize";
-
-    /// <summary>
-    /// The kind of resource a tag is put on: a droplet.
-    /// </summary>
-    public const string DropletResource = "droplet";
 
     /// <summary>
     /// The <c>rel</c> word of the link that names the action of a create.

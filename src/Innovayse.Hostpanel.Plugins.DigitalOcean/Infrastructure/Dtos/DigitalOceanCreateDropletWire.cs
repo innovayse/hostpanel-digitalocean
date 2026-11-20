@@ -12,6 +12,9 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Dtos;
 /// <param name="Image">The slug of the image.</param>
 /// <param name="Tags">The tags the droplet is created with.</param>
 /// <param name="Ipv6">Whether the droplet gets an IPv6 address.</param>
+/// <param name="Monitoring">Whether the monitoring agent is installed.</param>
+/// <param name="Backups">Whether automatic backups are enabled.</param>
+/// <param name="VpcUuid">The id of the private network, or <see langword="null"/> to leave it out.</param>
 /// <param name="UserData">The cloud-init configuration. Secret.</param>
 internal sealed record DigitalOceanCreateDropletWire(
     [property: JsonPropertyName("name")] string Name,
@@ -20,6 +23,11 @@ internal sealed record DigitalOceanCreateDropletWire(
     [property: JsonPropertyName("image")] string Image,
     [property: JsonPropertyName("tags")] IReadOnlyList<string> Tags,
     [property: JsonPropertyName("ipv6")] bool Ipv6,
+    [property: JsonPropertyName("monitoring")] bool Monitoring,
+    [property: JsonPropertyName("backups")] bool Backups,
+    [property: JsonPropertyName("vpc_uuid")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? VpcUuid,
     [property: JsonPropertyName("user_data")] string UserData)
 {
     /// <summary>

@@ -1,7 +1,9 @@
 using System.Globalization;
 using Hostpanel.Sdk.Plugins.Provisioning;
+using Hostpanel.Sdk.Plugins.Store;
 using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Application;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 using Microsoft.Extensions.Configuration;
 
@@ -31,6 +33,11 @@ internal sealed class ProviderHarness
     public const string Region = "fra1";
 
     /// <summary>
+    /// The id of the service every sample context is for.
+    /// </summary>
+    public const int ServiceId = 42;
+
+    /// <summary>
     /// The moment the stopped clock shows.
     /// </summary>
     public static readonly DateTimeOffset Now = new(2026, 11, 11, 9, 30, 0, TimeSpan.Zero);
@@ -39,19 +46,32 @@ internal sealed class ProviderHarness
     /// Initializes the harness with an empty account.
     /// </summary>
     /// <param name="region">The value of the region setting, or <see langword="null"/> to leave it unset.</param>
-    public ProviderHarness(string? region = Region)
+    /// <param name="settings">Further settings by key, such as <c>ipv6</c>, or <see langword="null"/> for none.</param>
+    public ProviderHarness(string? region = Region, IReadOnlyDictionary<string, string?>? settings = null)
     {
         Cloud = new FakeDigitalOcean();
+        Store = new InMemoryPluginStore();
+        State = new DigitalOceanServiceState(Store);
         Transport = new FakePanelTransport(Cloud);
         Log = new RecordingLogger<DigitalOceanProvisioningProvider>();
         Clock = new ManualTimeProvider(Now);
-        Provider = new DigitalOceanProvisioningProvider(Settings(region), Log, Transport, Clock);
+        Provider = new DigitalOceanProvisioningProvider(Settings(region, settings), Log, Transport, Store, Clock);
     }
 
     /// <summary>
     /// Gets the fake DigitalOcean.
     /// </summary>
     public FakeDigitalOcean Cloud { get; }
+
+    /// <summary>
+    /// Gets the plugin store the provider keeps its state in.
+    /// </summary>
+    public InMemoryPluginStore Store { get; }
+
+    /// <summary>
+    /// Gets the state of the services as the provider reads it, over <see cref="Store"/>.
+    /// </summary>
+    public DigitalOceanServiceState State { get; }
 
     /// <summary>
     /// Gets the fake transport.
@@ -77,16 +97,32 @@ internal sealed class ProviderHarness
     /// Builds the configuration the host composes for the plugin.
     /// </summary>
     /// <param name="region">The value of the region setting, or <see langword="null"/> to leave it unset.</param>
+    /// <param name="settings">Further settings by key, or <see langword="null"/> for none.</param>
     /// <returns>The configuration.</returns>
-    public static IConfiguration Settings(string? region)
+    public static IConfiguration Settings(string? region, IReadOnlyDictionary<string, string?>? settings = null)
     {
         var values = new Dictionary<string, string?>();
         if (region is not null)
         {
-            values[$"integration:{DigitalOceanProvisioningProvider.PluginId}:{DigitalOceanConfigKeys.Region}"] = region;
+            values[SettingKey(DigitalOceanConfigKeys.Region)] = region;
+        }
+
+        foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
+        {
+            values[SettingKey(key)] = value;
         }
 
         return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+    }
+
+    /// <summary>
+    /// Builds the configuration key the host stores a setting of the plugin under.
+    /// </summary>
+    /// <param name="key">The key of the setting, as the manifest declares it.</param>
+    /// <returns>The configuration key.</returns>
+    private static string SettingKey(string key)
+    {
+        return $"integration:{DigitalOceanProvisioningProvider.PluginId}:{key}";
     }
 
     /// <summary>
@@ -113,7 +149,7 @@ internal sealed class ProviderHarness
     /// <returns>The service.</returns>
     public static PanelService Service(string? reference)
     {
-        return new PanelService(42, reference);
+        return new PanelService(ServiceId, reference);
     }
 
     /// <summary>

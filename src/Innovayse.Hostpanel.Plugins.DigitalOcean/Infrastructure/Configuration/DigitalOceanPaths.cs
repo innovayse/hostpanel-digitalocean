@@ -29,19 +29,24 @@ internal static class DigitalOceanPaths
     public const string Images = "images";
 
     /// <summary>
-    /// The collection of tags.
+    /// The path of the processor time counters of a droplet, as the monitoring agent reports them.
     /// </summary>
-    public const string Tags = "tags";
+    public const string CpuMetrics = "monitoring/metrics/droplet/cpu";
+
+    /// <summary>
+    /// The path of the total memory of a droplet, in bytes.
+    /// </summary>
+    public const string MemoryTotalMetrics = "monitoring/metrics/droplet/memory_total";
+
+    /// <summary>
+    /// The path of the memory a droplet can still hand out, in bytes.
+    /// </summary>
+    public const string MemoryAvailableMetrics = "monitoring/metrics/droplet/memory_available";
 
     /// <summary>
     /// The collection of actions.
     /// </summary>
     private const string Actions = "actions";
-
-    /// <summary>
-    /// The resources a tag is put on.
-    /// </summary>
-    private const string Resources = "resources";
 
     /// <summary>
     /// Builds the path of one droplet.
@@ -81,25 +86,5 @@ internal static class DigitalOceanPaths
     public static string Image(string slug)
     {
         return $"{Images}/{slug}";
-    }
-
-    /// <summary>
-    /// Builds the path of one tag.
-    /// </summary>
-    /// <param name="tag">The tag.</param>
-    /// <returns>The path.</returns>
-    public static string Tag(string tag)
-    {
-        return $"{Tags}/{tag}";
-    }
-
-    /// <summary>
-    /// Builds the path of the resources a tag is put on.
-    /// </summary>
-    /// <param name="tag">The tag.</param>
-    /// <returns>The path.</returns>
-    public static string TagResources(string tag)
-    {
-        return $"{Tag(tag)}/{Resources}";
     }
 }

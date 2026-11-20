@@ -68,7 +68,7 @@ public sealed class DigitalOceanContractTests
     }
 
     /// <summary>
-    /// A repeated suspend tags the droplet once and powers it off once.
+    /// A repeated suspend marks the service once and powers the droplet off once.
     /// </summary>
     [Fact]
     public async Task Suspend_Repeated_SuspendsOnce()
@@ -81,28 +81,25 @@ public sealed class DigitalOceanContractTests
             3,
             CancellationToken.None);
         Assert.Equal(PanelOperationOutcome.Succeeded, first.Outcome);
-        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Post, "tags/hostpanel-suspended/resources"));
         Assert.Equal(["shutdown"], Harness.Cloud.ActionTypesPosted(droplet.Id));
-        Assert.Contains("hostpanel-suspended", droplet.Tags);
+        Assert.True(await Harness.State.IsSuspendedAsync(ProviderHarness.ServiceId, CancellationToken.None));
     }
 
     /// <summary>
-    /// A repeated unsuspend takes the tag off once.
+    /// A repeated unsuspend clears the mark once.
     /// </summary>
     [Fact]
     public async Task Unsuspend_Repeated_UnsuspendsOnce()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142", "off");
-        droplet.Tags.Add("hostpanel-suspended");
-        Harness.Cloud.KnownTags.Add("hostpanel-suspended");
+        await Harness.State.SetSuspendedAsync(ProviderHarness.ServiceId, true, CancellationToken.None);
         var first = await VirtualServerContract.AssertUnsuspendIsIdempotentAsync(
             Harness.Provider,
             ProviderHarness.On(droplet),
             3,
             CancellationToken.None);
         Assert.Equal(PanelOperationOutcome.Succeeded, first.Outcome);
-        Assert.Equal(1, Harness.Cloud.Count(HttpMethod.Delete, "tags/hostpanel-suspended/resources"));
-        Assert.DoesNotContain("hostpanel-suspended", droplet.Tags);
+        Assert.False(await Harness.State.IsSuspendedAsync(ProviderHarness.ServiceId, CancellationToken.None));
     }
 
     /// <summary>
@@ -174,7 +171,7 @@ public sealed class DigitalOceanContractTests
     public async Task Start_SuspendedServer_IsRefusedWithAccessDenied()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142", "off");
-        droplet.Tags.Add("hostpanel-suspended");
+        await Harness.State.SetSuspendedAsync(ProviderHarness.ServiceId, true, CancellationToken.None);
         await VirtualServerContract.AssertSuspendedServerIsNotStartedAsync(
             Harness.Provider,
             ProviderHarness.On(droplet),

@@ -200,7 +200,7 @@ public sealed class DigitalOceanFailureTests
 
         Assert.Single(Harness.Cloud.Droplets);
         Assert.Equal("active", droplet.Status);
-        Assert.DoesNotContain("hostpanel-suspended", droplet.Tags);
+        Assert.False(await Harness.State.IsSuspendedAsync(ProviderHarness.ServiceId, CancellationToken.None));
     }
 
     /// <summary>
@@ -231,6 +231,7 @@ public sealed class DigitalOceanFailureTests
             ProviderHarness.Settings(ProviderHarness.Region),
             Harness.Log,
             new FakePanelTransport(new UnreachablePlatform()),
+            Harness.Store,
             Harness.Clock);
         var context = new PanelAccountContext(ProviderHarness.Server(), ProviderHarness.Service("3042"));
 

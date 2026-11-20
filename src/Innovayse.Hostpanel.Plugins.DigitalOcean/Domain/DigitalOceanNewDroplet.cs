@@ -17,13 +17,15 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 /// <param name="UserData">
 /// The cloud-init configuration that sets the root password and authorizes a key. Secret.
 /// </param>
+/// <param name="Options">The operator's options: IPv6, monitoring, backups and the private network.</param>
 internal sealed record DigitalOceanNewDroplet(
     string Name,
     string Region,
     string SizeSlug,
     string ImageSlug,
     int ServiceId,
-    string UserData)
+    string UserData,
+    DigitalOceanDropletOptions Options)
 {
     /// <summary>
     /// Prints the record without its secret member, so the generated <c>ToString</c> never reveals it.
@@ -38,6 +40,7 @@ internal sealed record DigitalOceanNewDroplet(
         builder.Append(", ImageSlug = ").Append(ImageSlug);
         builder.Append(", ServiceId = ").Append(ServiceId);
         builder.Append(", UserData = ").Append(SecretMask.Text);
+        builder.Append(", Options = ").Append(Options);
         return true;
     }
 }

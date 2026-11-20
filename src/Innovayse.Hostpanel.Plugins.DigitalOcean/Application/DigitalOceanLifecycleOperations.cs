@@ -28,12 +28,19 @@ internal sealed class DigitalOceanLifecycleOperations
     private readonly ILogger _logger;
 
     /// <summary>
+    /// Where the suspension of a service and the mark of a plan change in progress are kept.
+    /// </summary>
+    private readonly IDigitalOceanServiceState _state;
+
+    /// <summary>
     /// Initializes the operations.
     /// </summary>
     /// <param name="logger">Structured logger.</param>
-    public DigitalOceanLifecycleOperations(ILogger logger)
+    /// <param name="state">Where the state of a service is kept.</param>
+    public DigitalOceanLifecycleOperations(ILogger logger, IDigitalOceanServiceState state)
     {
         _logger = logger;
+        _state = state;
     }
 
     /// <summary>
@@ -41,7 +48,9 @@ internal sealed class DigitalOceanLifecycleOperations
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="context">The create.</param>
-    /// <param name="region">The region setting of the plugin, or <see langword="null"/> when it is not set.</param>
+    /// <param name="settings">
+    /// The settings of the plugin, or <see langword="null"/> when a setting cannot be understood.
+    /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
     /// The droplet, or a refusal. The requested root password goes to the droplet in its first boot configuration, so
@@ -54,7 +63,7 @@ internal sealed class DigitalOceanLifecycleOperations
     public async Task<ValueResult<VirtualServerInstance, PanelRefusalReason>> CreateAsync(
         IDigitalOceanApi api,
         VirtualServerCreateContext context,
-        string? region,
+        DigitalOceanSettings? settings,
         CancellationToken ct)
     {
         if (!DigitalOceanNames.IsValid(context.Name))
@@ -77,7 +86,7 @@ internal sealed class DigitalOceanLifecycleOperations
             return Refused(PanelRefusalReason.PasswordRejected);
         }
 
-        if (region is null || !DigitalOceanSlugs.IsValid(region))
+        if (settings?.Region is not { } region || !DigitalOceanSlugs.IsValid(region))
         {
             return Refused(PanelRefusalReason.Other);
         }
@@ -98,7 +107,7 @@ internal sealed class DigitalOceanLifecycleOperations
             return await EarlierAttemptAsync(api, earlier, ct);
         }
 
-        var plan = await api.FindPlanAsync(context.Plan.Name, ct);
+        var plan = await api.FindPlanAsync(context.Plan.Name, region, ct);
         if (plan.Failure is { } planFailure)
         {
             return Refused(DigitalOceanErrors.ToRefusal(planFailure, PanelRefusalReason.PackageUnknown));
@@ -116,7 +125,8 @@ internal sealed class DigitalOceanLifecycleOperations
             context.Plan.Name,
             context.ImageId,
             context.Service.ServiceId,
-            DigitalOceanUserData.Build(context.RootPassword, context.SshPublicKey));
+            DigitalOceanUserData.Build(context.RootPassword, context.SshPublicKey),
+            settings.Droplet);
         var created = await api.CreateDropletAsync(order, ct);
         if (created.Failure is { } failure)
         {
@@ -167,16 +177,20 @@ internal sealed class DigitalOceanLifecycleOperations
     }
 
     /// <summary>
-    /// Moves a droplet to another size. The droplet is powered off, resized with its disk grown to the size of the new
-    /// plan, and powered on again if it was running, so it ends as it began; a plan with a smaller disk than the
-    /// droplet has now is refused, because the platform cannot shrink a disk that was grown. A running droplet is
-    /// tagged <see cref="DigitalOceanTags.WasRunning"/> before it is powered off and the tag is taken off after it is
-    /// powered on, so a retry that finds the droplet off, on the new size or not, still starts it again. When the
-    /// platform refuses the power off or the resize outright, the retry would meet the same refusal, so the droplet is
-    /// started again if it was stopped, the tag is taken off, and the refusal is the answer.
+    /// Moves a droplet to another size. The droplet is powered off, resized and powered on again if it was running, so
+    /// it ends as it began. Whether the disk grows to the size of the new plan is the operator's setting, because the
+    /// platform cannot undo it; a plan with a smaller disk than the droplet has now is refused either way. A running
+    /// droplet is marked in the plugin's store (<see cref="IDigitalOceanServiceState.SetAwaitingPowerOnAsync"/>) before
+    /// it is powered off and the mark is cleared after it is powered on, so a retry that finds the droplet off, on the
+    /// new size or not, still starts it again. When the platform refuses the power off or the resize outright, the
+    /// retry would meet the same refusal, so the droplet is started again if it was stopped, the mark is cleared, and
+    /// the refusal is the answer.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="context">The droplet and the plan.</param>
+    /// <param name="settings">
+    /// The settings of the plugin, or <see langword="null"/> when a setting cannot be understood.
+    /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
     /// <c>AlreadyApplied</c> for a droplet already on the plan and running as it should, <c>PackageUnknown</c> for a
@@ -188,6 +202,7 @@ internal sealed class DigitalOceanLifecycleOperations
     public async Task<PanelActionResult> ChangePlanAsync(
         IDigitalOceanApi api,
         PanelChangePackageContext context,
+        DigitalOceanSettings? settings,
         CancellationToken ct)
     {
         var loaded = await DigitalOceanDropletAccess.LoadAsync(api, context.Service, ct);
@@ -196,14 +211,21 @@ internal sealed class DigitalOceanLifecycleOperations
             return DigitalOceanDropletAccess.ActionFor(missing);
         }
 
+        if (settings is null)
+        {
+            return PanelActionResult.Refused(PanelRefusalReason.Other);
+        }
+
         var droplet = loaded.Value;
-        if (droplet.IsSuspended)
+        var serviceId = context.Service.ServiceId;
+        if (await _state.IsSuspendedAsync(serviceId, ct))
         {
             return PanelActionResult.Refused(PanelRefusalReason.AccessDenied);
         }
 
+        var awaiting = await _state.IsAwaitingPowerOnAsync(serviceId, ct);
         var onPlan = droplet.SizeSlug == context.Package.Name;
-        if (onPlan && !droplet.IsAwaitingPowerOn)
+        if (onPlan && !awaiting)
         {
             return PanelActionResult.AlreadyDone();
         }
@@ -215,10 +237,17 @@ internal sealed class DigitalOceanLifecycleOperations
 
         DigitalOceanDropletAccess.RequireSettled(droplet);
         var running = droplet.Status == DigitalOceanDropletStatus.Active;
-        var wasRunning = running || droplet.IsAwaitingPowerOn;
+        var wasRunning = running || awaiting;
         if (!onPlan)
         {
-            if (await MoveAsync(api, droplet, context.Package.Name, wasRunning, ct) is { } notMoved)
+            var move = new DigitalOceanPlanMove(
+                droplet,
+                serviceId,
+                context.Package.Name,
+                settings.ResizeDisk,
+                wasRunning,
+                awaiting);
+            if (await MoveAsync(api, move, ct) is { } notMoved)
             {
                 return notMoved;
             }
@@ -226,14 +255,12 @@ internal sealed class DigitalOceanLifecycleOperations
             running = false;
         }
 
-        if (wasRunning && await RestoreAsync(api, droplet, running, ct) is { } notRestored)
+        if (wasRunning && await RestoreAsync(api, droplet, serviceId, running, ct) is { } notRestored)
         {
             return notRestored;
         }
 
-        _logger.LogInformation(
-            "DigitalOcean droplet of service {ServiceId} moved to another plan.",
-            context.Service.ServiceId);
+        _logger.LogInformation("DigitalOcean droplet of service {ServiceId} moved to another plan.", serviceId);
         return PanelActionResult.Done();
     }
 
@@ -300,7 +327,7 @@ internal sealed class DigitalOceanLifecycleOperations
             return PanelActionResult.Refused(PanelRefusalReason.PackageUnknown);
         }
 
-        var found = await api.FindPlanAsync(plan, ct);
+        var found = await api.FindPlanAsync(plan, null, ct);
         if (found.Failure is { } failure)
         {
             return PanelActionResult.Refused(DigitalOceanErrors.ToRefusal(failure, PanelRefusalReason.PackageUnknown));
@@ -316,9 +343,7 @@ internal sealed class DigitalOceanLifecycleOperations
     /// droplet is put back as it was (see <see cref="RefusedMoveAsync"/>).
     /// </summary>
     /// <param name="api">The client of the account.</param>
-    /// <param name="droplet">The droplet.</param>
-    /// <param name="plan">The slug of the plan.</param>
-    /// <param name="wasRunning">Whether the droplet is to be powered on again afterwards.</param>
+    /// <param name="move">The droplet and the plan it is moved to.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
     /// The refusal of the first step that was refused, or <see langword="null"/> when the droplet moved.
@@ -326,49 +351,42 @@ internal sealed class DigitalOceanLifecycleOperations
     /// <exception cref="DigitalOceanApiException">
     /// The platform answered something that leaves the outcome unknown.
     /// </exception>
-    private static async Task<PanelActionResult?> MoveAsync(
+    private async Task<PanelActionResult?> MoveAsync(
         IDigitalOceanApi api,
-        DigitalOceanDroplet droplet,
-        string plan,
-        bool wasRunning,
+        DigitalOceanPlanMove move,
         CancellationToken ct)
     {
-        if (wasRunning && !droplet.IsAwaitingPowerOn)
+        if (move.WasRunning && !move.Marked)
         {
-            var marked = await api.AddTagAsync(droplet.Id, DigitalOceanTags.WasRunning, ct);
-            if (marked.Failure is { } notMarked)
-            {
-                return DigitalOceanDropletAccess.ActionFor(notMarked);
-            }
+            await _state.SetAwaitingPowerOnAsync(move.ServiceId, true, ct);
         }
 
-        var off = droplet.Status != DigitalOceanDropletStatus.Active;
+        var off = move.Droplet.Status != DigitalOceanDropletStatus.Active;
         if (!off)
         {
-            var stopped = await api.PowerOffAsync(droplet.Id, ct);
+            var stopped = await api.PowerOffAsync(move.Droplet.Id, ct);
             if (stopped.Failure is { } notStopped)
             {
-                return await RefusedMoveAsync(api, droplet, wasRunning, off, notStopped, ct);
+                return await RefusedMoveAsync(api, move, off, notStopped, ct);
             }
 
             off = true;
         }
 
-        var resized = await api.ResizeAsync(droplet.Id, plan, ct);
+        var resized = await api.ResizeAsync(move.Droplet.Id, move.Plan, move.GrowDisk, ct);
         return resized.Failure is { } notResized
-            ? await RefusedMoveAsync(api, droplet, wasRunning, off, notResized, ct)
+            ? await RefusedMoveAsync(api, move, off, notResized, ct)
             : null;
     }
 
     /// <summary>
     /// Answers a power off or a resize the platform refused. A clean refusal is final: the retry would meet the same
     /// refusal, and the droplet must not be left off or marked. So a droplet that was running is powered on again if
-    /// it is off now (a refused power off left it running), and the mark is taken off. If either step is itself
+    /// it is off now (a refused power off left it running), and the mark is cleared. If powering it on is itself
     /// refused, the mark stays and that refusal is the answer, so a retry can still put the droplet back.
     /// </summary>
     /// <param name="api">The client of the account.</param>
-    /// <param name="droplet">The droplet, as it was read before the change.</param>
-    /// <param name="wasRunning">Whether the droplet ran before the change, which is what the mark says.</param>
+    /// <param name="move">The droplet, as it was read before the change, and the plan.</param>
     /// <param name="off">Whether the droplet is off now.</param>
     /// <param name="refusal">Why the platform refused the step.</param>
     /// <param name="ct">Cancellation token.</param>
@@ -376,44 +394,44 @@ internal sealed class DigitalOceanLifecycleOperations
     /// <exception cref="DigitalOceanApiException">
     /// The platform answered something that leaves the outcome unknown.
     /// </exception>
-    private static async Task<PanelActionResult> RefusedMoveAsync(
+    private async Task<PanelActionResult> RefusedMoveAsync(
         IDigitalOceanApi api,
-        DigitalOceanDroplet droplet,
-        bool wasRunning,
+        DigitalOceanPlanMove move,
         bool off,
         DigitalOceanFailure refusal,
         CancellationToken ct)
     {
-        if (!wasRunning)
+        if (!move.WasRunning)
         {
             return DigitalOceanDropletAccess.ActionFor(refusal);
         }
 
         if (off)
         {
-            var started = await api.PowerOnAsync(droplet.Id, ct);
+            var started = await api.PowerOnAsync(move.Droplet.Id, ct);
             if (started.Failure is { } notStarted)
             {
                 return DigitalOceanDropletAccess.ActionFor(notStarted);
             }
         }
 
-        var cleared = await api.RemoveTagAsync(droplet.Id, DigitalOceanTags.WasRunning, ct);
-        // ActionFor(refusal) only maps the refusal to a result and does no call, so a failed removal still wins.
-        return DigitalOceanDropletAccess.ActionFor(cleared, DigitalOceanDropletAccess.ActionFor(refusal));
+        await _state.SetAwaitingPowerOnAsync(move.ServiceId, false, ct);
+        return DigitalOceanDropletAccess.ActionFor(refusal);
     }
 
     /// <summary>
-    /// Starts a droplet a plan change stopped, and takes the mark off.
+    /// Starts a droplet a plan change stopped, and clears the mark.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="droplet">The droplet.</param>
+    /// <param name="serviceId">The host's id of the service.</param>
     /// <param name="running">Whether the droplet runs now.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>The refusal of the first step that was refused, or <see langword="null"/> when both are done.</returns>
-    private static async Task<PanelActionResult?> RestoreAsync(
+    /// <returns>The refusal of powering the droplet on, or <see langword="null"/> when both steps are done.</returns>
+    private async Task<PanelActionResult?> RestoreAsync(
         IDigitalOceanApi api,
         DigitalOceanDroplet droplet,
+        int serviceId,
         bool running,
         CancellationToken ct)
     {
@@ -426,12 +444,12 @@ internal sealed class DigitalOceanLifecycleOperations
             }
         }
 
-        var cleared = await api.RemoveTagAsync(droplet.Id, DigitalOceanTags.WasRunning, ct);
-        return cleared.Failure is { } notCleared ? DigitalOceanDropletAccess.ActionFor(notCleared) : null;
+        await _state.SetAwaitingPowerOnAsync(serviceId, false, ct);
+        return null;
     }
 
     /// <summary>
-    /// Deletes a droplet. One the platform says is not there is already gone.
+    /// Deletes a droplet and clears the marks of its service. One the platform says is not there is already gone.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="service">The service, for the log line.</param>
@@ -450,6 +468,7 @@ internal sealed class DigitalOceanLifecycleOperations
         var result = await api.DeleteDropletAsync(id, ct);
         if (result.Failure == DigitalOceanFailure.NotFound)
         {
+            await _state.ClearAsync(service.ServiceId, ct);
             return PanelActionResult.AlreadyDone();
         }
 
@@ -458,6 +477,7 @@ internal sealed class DigitalOceanLifecycleOperations
             return PanelActionResult.Refused(DigitalOceanErrors.ToRefusal(failure));
         }
 
+        await _state.ClearAsync(service.ServiceId, ct);
         _logger.LogInformation("DigitalOcean droplet of service {ServiceId} deleted.", service.ServiceId);
         return PanelActionResult.Done();
     }

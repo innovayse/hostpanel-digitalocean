@@ -5,19 +5,29 @@ using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Domain;
 
 /// <summary>
-/// What the plugin derives from a droplet: its reference, whether it is suspended and the power state the host shows.
+/// What the plugin derives from a droplet: its reference and the power state the platform reports.
 /// </summary>
 public sealed class DigitalOceanDropletTests
 {
     /// <summary>
-    /// Builds a droplet in a status with some tags.
+    /// Builds a droplet in a status.
     /// </summary>
     /// <param name="status">The platform's status.</param>
-    /// <param name="tags">The tags.</param>
     /// <returns>The droplet.</returns>
-    private static DigitalOceanDroplet Droplet(DigitalOceanDropletStatus status, params string[] tags)
+    private static DigitalOceanDroplet Droplet(DigitalOceanDropletStatus status)
     {
-        return new DigitalOceanDroplet(3000, "web-0142", status, "s-1vcpu-2gb", tags, false, null, null, null, null);
+        return new DigitalOceanDroplet(
+            3000,
+            "web-0142",
+            status,
+            "s-1vcpu-2gb",
+            [],
+            false,
+            null,
+            null,
+            null,
+            null,
+            null);
     }
 
     /// <summary>
@@ -60,35 +70,5 @@ public sealed class DigitalOceanDropletTests
         var droplet = Droplet((DigitalOceanDropletStatus)99);
 
         Assert.Throws<ArgumentOutOfRangeException>(() => droplet.PowerState);
-    }
-
-    /// <summary>
-    /// The plan change mark is read from the tags: a droplet that carries it is waiting to be powered on again.
-    /// </summary>
-    [Fact]
-    public void IsAwaitingPowerOn_FollowsTheMark()
-    {
-        Assert.True(Droplet(DigitalOceanDropletStatus.Off, DigitalOceanTags.WasRunning).IsAwaitingPowerOn);
-        Assert.False(Droplet(DigitalOceanDropletStatus.Off, DigitalOceanTags.Suspended).IsAwaitingPowerOn);
-    }
-
-    /// <summary>
-    /// The suspended tag wins over the platform's status, since a suspended droplet is off but must read as suspended.
-    /// </summary>
-    [Fact]
-    public void PowerState_SuspendedTag_WinsOverTheStatus()
-    {
-        var droplet = Droplet(DigitalOceanDropletStatus.Off, DigitalOceanTags.Suspended);
-        Assert.True(droplet.IsSuspended);
-        Assert.Equal(VirtualServerPowerState.Suspended, droplet.PowerState);
-    }
-
-    /// <summary>
-    /// A droplet without the tag is not suspended.
-    /// </summary>
-    [Fact]
-    public void IsSuspended_WithoutTheTag_IsFalse()
-    {
-        Assert.False(Droplet(DigitalOceanDropletStatus.Off, "other").IsSuspended);
     }
 }

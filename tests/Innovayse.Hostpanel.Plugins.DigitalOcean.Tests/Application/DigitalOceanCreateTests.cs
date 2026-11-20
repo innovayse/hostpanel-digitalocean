@@ -423,4 +423,86 @@ public sealed class DigitalOceanCreateTests
 
         Assert.Equal(DigitalOceanPolling.DeadlineSeconds / DigitalOceanPolling.IntervalSeconds, Harness.Clock.Pauses);
     }
+
+    /// <summary>
+    /// With nothing saved but the region, a create asks for IPv6 and the monitoring agent, no backups and the default
+    /// private network, which is left out of the body.
+    /// </summary>
+    [Fact]
+    public async Task Create_DefaultOptions_AskForIpv6AndMonitoringOnly()
+    {
+        await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        var order = Harness.Cloud.Requests.Single(
+            request => request.Method == HttpMethod.Post && request.Path == "/v2/droplets");
+        using var body = JsonDocument.Parse(order.Body);
+        Assert.True(body.RootElement.GetProperty("ipv6").GetBoolean());
+        Assert.True(body.RootElement.GetProperty("monitoring").GetBoolean());
+        Assert.False(body.RootElement.GetProperty("backups").GetBoolean());
+        Assert.False(body.RootElement.TryGetProperty("vpc_uuid", out _));
+    }
+
+    /// <summary>
+    /// The operator's options reach the platform: IPv6 off, no monitoring agent, backups on and a private network.
+    /// </summary>
+    [Fact]
+    public async Task Create_SavedOptions_AreSent()
+    {
+        var harness = new ProviderHarness(
+            ProviderHarness.Region,
+            new Dictionary<string, string?>
+            {
+                [DigitalOceanConfigKeys.Ipv6] = "false",
+                [DigitalOceanConfigKeys.Monitoring] = "false",
+                [DigitalOceanConfigKeys.Backups] = "true",
+                [DigitalOceanConfigKeys.VpcUuid] = "0a1b2c3d-0000-4000-8000-00000000abcd",
+            });
+
+        await harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        var droplet = Assert.Single(harness.Cloud.Droplets.Values);
+        Assert.False(droplet.Ipv6);
+        Assert.False(droplet.Monitoring);
+        Assert.True(droplet.Backups);
+        Assert.Equal("0a1b2c3d-0000-4000-8000-00000000abcd", droplet.VpcUuid);
+    }
+
+    /// <summary>
+    /// A setting that cannot be understood refuses the create and sends nothing, so a half understood configuration
+    /// never creates a droplet that bills.
+    /// </summary>
+    /// <param name="key">The key of the setting.</param>
+    /// <param name="value">The value that cannot be read.</param>
+    [Theory]
+    [InlineData("ipv6", "maybe")]
+    [InlineData("monitoring", "1")]
+    [InlineData("backups", "yes")]
+    [InlineData("vpcUuid", "not-a-uuid")]
+    [InlineData("resizeDisk", "no")]
+    public async Task Create_UnusableSetting_IsRefusedWithoutARequest(string key, string value)
+    {
+        var harness = new ProviderHarness(
+            ProviderHarness.Region,
+            new Dictionary<string, string?> { [key] = value });
+
+        var result = await harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.Other, result.Reason);
+        Assert.Empty(harness.Cloud.Requests);
+    }
+
+    /// <summary>
+    /// A size the region of the plugin does not offer is refused as an unknown plan, before the platform would answer
+    /// the create with a 422.
+    /// </summary>
+    [Fact]
+    public async Task Create_PlanNotOfferedInTheRegion_IsRefusedAsUnknown()
+    {
+        var result = await Harness.Provider.CreateServerAsync(
+            ProviderHarness.Create(plan: "s-4vcpu-8gb"),
+            CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.PackageUnknown, result.Reason);
+        Assert.Empty(Harness.Cloud.Droplets);
+    }
 }

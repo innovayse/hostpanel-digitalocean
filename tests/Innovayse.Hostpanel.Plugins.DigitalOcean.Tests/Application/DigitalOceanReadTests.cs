@@ -4,6 +4,7 @@ using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Provisioning;
 using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Application;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Support;
 
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Application;
@@ -29,10 +30,12 @@ public sealed class DigitalOceanReadTests
     }
 
     /// <summary>
-    /// The usage has the power state and the memory and disk the size gives, and nothing the platform does not report.
+    /// The usage of a running droplet has the power state, the processor load and the memory in use from the
+    /// monitoring agent, the memory and disk the size gives and the traffic the size includes, and nothing the platform
+    /// does not report.
     /// </summary>
     [Fact]
-    public async Task Usage_RunningDroplet_ReportsTheStateAndTheLimits()
+    public async Task Usage_RunningDroplet_ReportsTheStateTheLoadAndTheLimits()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142");
 
@@ -41,14 +44,135 @@ public sealed class DigitalOceanReadTests
         Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
         var usage = result.Value;
         Assert.Equal(VirtualServerPowerState.Running, usage?.State);
-        Assert.Equal(2048L * 1_048_576, usage?.MemoryLimitBytes);
+        Assert.Equal(29.41, usage?.CpuPercent);
+        Assert.Equal(1_500_000_000L, usage?.MemoryUsedBytes);
+        Assert.Equal(2_000_000_000L, usage?.MemoryLimitBytes);
         Assert.Equal(50L * 1_073_741_824, usage?.DiskLimitBytes);
-        Assert.Null(usage?.CpuPercent);
-        Assert.Null(usage?.MemoryUsedBytes);
+        Assert.Equal(2L * 1_099_511_627_776, usage?.BandwidthLimitBytes);
         Assert.Null(usage?.DiskUsedBytes);
         Assert.Null(usage?.BandwidthUsedBytes);
-        Assert.Null(usage?.BandwidthLimitBytes);
         Assert.Equal(ProviderHarness.Now, usage?.ReadAt);
+    }
+
+    /// <summary>
+    /// The metrics are asked for the droplet over a window of the last five minutes that ends now, with the token in
+    /// the header and never in an address.
+    /// </summary>
+    [Fact]
+    public async Task Usage_Metrics_AreAskedForTheDropletAndTheLastFiveMinutes()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142");
+
+        await Harness.Provider.GetServerUsageAsync(ProviderHarness.On(droplet), CancellationToken.None);
+
+        var metrics = Harness.Cloud.Requests
+            .Where(request => request.Path.Contains("/monitoring/", StringComparison.Ordinal))
+            .ToArray();
+        Assert.Equal(
+            [
+                "/v2/monitoring/metrics/droplet/cpu",
+                "/v2/monitoring/metrics/droplet/memory_total",
+                "/v2/monitoring/metrics/droplet/memory_available",
+            ],
+            metrics.Select(request => request.Path).ToArray());
+        var end = ProviderHarness.Now.ToUnixTimeSeconds();
+        foreach (var request in metrics)
+        {
+            Assert.Equal(droplet.Id.ToString(CultureInfo.InvariantCulture), request.Query["host_id"]);
+            Assert.Equal(end.ToString(CultureInfo.InvariantCulture), request.Query["end"]);
+            Assert.Equal((end - 300).ToString(CultureInfo.InvariantCulture), request.Query["start"]);
+            Assert.DoesNotContain(FakeDigitalOcean.Token, request.Path + request.RawQuery, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// A droplet whose monitoring agent reports nothing has no processor load and no memory in use, and the memory
+    /// limit falls back to the size; it is not a failure.
+    /// </summary>
+    [Fact]
+    public async Task Usage_NoAgentFigures_LeavesTheLoadAndTheMemoryInUseOut()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142");
+        Harness.Cloud.CpuModes.Clear();
+        Harness.Cloud.MemoryTotalBytes = null;
+        Harness.Cloud.MemoryAvailableBytes = null;
+
+        var result = await Harness.Provider.GetServerUsageAsync(ProviderHarness.On(droplet), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Null(result.Value?.CpuPercent);
+        Assert.Null(result.Value?.MemoryUsedBytes);
+        Assert.Equal(2048L * 1_048_576, result.Value?.MemoryLimitBytes);
+        Assert.Equal(VirtualServerPowerState.Running, result.Value?.State);
+    }
+
+    /// <summary>
+    /// A platform that does not take the metrics call (a droplet without the agent answers 422 or 404, a token that may
+    /// not read metrics answers 403) leaves the same gaps, and the rest of the usage is still answered.
+    /// </summary>
+    /// <param name="status">The HTTP status of the refusal.</param>
+    /// <param name="id">The error id of the refusal.</param>
+    [Theory]
+    [InlineData(HttpStatusCode.UnprocessableEntity, "unprocessable_entity")]
+    [InlineData(HttpStatusCode.NotFound, "not_found")]
+    [InlineData(HttpStatusCode.Forbidden, "forbidden")]
+    public async Task Usage_MetricsRefused_StillAnswersTheRest(HttpStatusCode status, string id)
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142");
+        Harness.Cloud.Override = request => request.Path.Contains("/monitoring/", StringComparison.Ordinal)
+            ? FakeDigitalOcean.Error(status, id)
+            : null;
+
+        var result = await Harness.Provider.GetServerUsageAsync(ProviderHarness.On(droplet), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Null(result.Value?.CpuPercent);
+        Assert.Null(result.Value?.MemoryUsedBytes);
+        Assert.Equal(50L * 1_073_741_824, result.Value?.DiskLimitBytes);
+    }
+
+    /// <summary>
+    /// A metrics call that is rate limited leaves the outcome unknown, so it is thrown like every such answer.
+    /// </summary>
+    [Fact]
+    public async Task Usage_MetricsRateLimited_Throws()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142");
+        Harness.Cloud.Override = request => request.Path.Contains("/monitoring/", StringComparison.Ordinal)
+            ? FakeDigitalOcean.Error(HttpStatusCode.TooManyRequests, "too_many_requests")
+            : null;
+
+        await Assert.ThrowsAsync<DigitalOceanApiException>(
+            () => Harness.Provider.GetServerUsageAsync(ProviderHarness.On(droplet), CancellationToken.None));
+    }
+
+    /// <summary>
+    /// A droplet that is off or suspended has no agent running, so no metrics are asked for.
+    /// </summary>
+    [Fact]
+    public async Task Usage_StoppedOrSuspendedDroplet_AsksForNoMetrics()
+    {
+        var stopped = Harness.Cloud.AddDroplet("web-0142", "off");
+
+        var result = await Harness.Provider.GetServerUsageAsync(ProviderHarness.On(stopped), CancellationToken.None);
+
+        Assert.Equal(VirtualServerPowerState.Stopped, result.Value?.State);
+        Assert.DoesNotContain(
+            Harness.Cloud.Requests,
+            request => request.Path.Contains("/monitoring/", StringComparison.Ordinal));
+
+        var running = Harness.Cloud.AddDroplet("web-0143", serviceId: 43);
+        await Harness.State.SetSuspendedAsync(43, true, CancellationToken.None);
+        var context = new PanelAccountContext(
+            ProviderHarness.Server(),
+            new PanelService(43, running.Id.ToString(CultureInfo.InvariantCulture)));
+
+        var suspended = await Harness.Provider.GetServerUsageAsync(context, CancellationToken.None);
+
+        Assert.Equal(VirtualServerPowerState.Suspended, suspended.Value?.State);
+        Assert.DoesNotContain(
+            Harness.Cloud.Requests,
+            request => request.Path.Contains("/monitoring/", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -58,7 +182,7 @@ public sealed class DigitalOceanReadTests
     public async Task Usage_SuspendedDroplet_ReportsSuspended()
     {
         var droplet = Harness.Cloud.AddDroplet("web-0142", "off");
-        droplet.Tags.Add("hostpanel-suspended");
+        await Harness.State.SetSuspendedAsync(ProviderHarness.ServiceId, true, CancellationToken.None);
 
         var result = await Harness.Provider.GetServerUsageAsync(ProviderHarness.On(droplet), CancellationToken.None);
 
@@ -113,8 +237,8 @@ public sealed class DigitalOceanReadTests
     }
 
     /// <summary>
-    /// The plan list holds the sizes that can be ordered, named by their slug, with their figures in bytes, and leaves
-    /// out a size the platform no longer sells.
+    /// The plan list holds the sizes that can be ordered in the region of the plugin, named by their slug, with their
+    /// figures in bytes, and leaves out a size the platform no longer sells and one the region does not offer.
     /// </summary>
     [Fact]
     public async Task ListPlans_GivesTheOrderableSizes()
@@ -126,12 +250,47 @@ public sealed class DigitalOceanReadTests
         Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
         var plans = result.Value ?? [];
         Assert.Equal(
-            ["s-1vcpu-1gb", "s-1vcpu-2gb", "s-2vcpu-4gb", "s-4vcpu-8gb"],
+            ["s-1vcpu-1gb", "s-1vcpu-2gb", "s-2vcpu-4gb"],
             plans.Select(plan => plan.Name).ToArray());
         var plan = plans.Single(candidate => candidate.Name == "s-2vcpu-4gb");
         Assert.Equal(2, plan.CpuCores);
         Assert.Equal(4096L * 1_048_576, plan.MemoryBytes);
         Assert.Equal(80L * 1_073_741_824, plan.DiskBytes);
+    }
+
+    /// <summary>
+    /// A plugin set to another region lists the sizes that region offers, so a size that would fail a create with a 422
+    /// is never offered.
+    /// </summary>
+    [Fact]
+    public async Task ListPlans_OtherRegion_ListsWhatThatRegionOffers()
+    {
+        var harness = new ProviderHarness("nyc3");
+
+        var result = await harness.Provider.ListPlansAsync(
+            new VirtualServerCatalogContext(ProviderHarness.Server()),
+            CancellationToken.None);
+
+        Assert.Equal(
+            ["s-1vcpu-1gb", "s-1vcpu-2gb", "s-2vcpu-4gb", "s-4vcpu-8gb"],
+            (result.Value ?? []).Select(plan => plan.Name).ToArray());
+    }
+
+    /// <summary>
+    /// A plugin with no region yet lists every size that can be ordered, since there is nothing to filter by.
+    /// </summary>
+    [Fact]
+    public async Task ListPlans_NoRegionSetting_ListsEverySizeThatCanBeOrdered()
+    {
+        var harness = new ProviderHarness(null);
+
+        var result = await harness.Provider.ListPlansAsync(
+            new VirtualServerCatalogContext(ProviderHarness.Server()),
+            CancellationToken.None);
+
+        Assert.Equal(
+            ["s-1vcpu-1gb", "s-1vcpu-2gb", "s-2vcpu-4gb", "s-4vcpu-8gb"],
+            (result.Value ?? []).Select(plan => plan.Name).ToArray());
     }
 
     /// <summary>
@@ -141,8 +300,8 @@ public sealed class DigitalOceanReadTests
     public async Task ListServers_MapsEachDroplet()
     {
         var running = Harness.Cloud.AddDroplet("web-0142");
-        var suspended = Harness.Cloud.AddDroplet("blog-0203", "off", sizeSlug: "s-2vcpu-4gb");
-        suspended.Tags.Add("hostpanel-suspended");
+        var suspended = Harness.Cloud.AddDroplet("blog-0203", "off", serviceId: 43, sizeSlug: "s-2vcpu-4gb");
+        await Harness.State.SetSuspendedAsync(43, true, CancellationToken.None);
 
         var result = await Harness.Provider.ListServersAsync(List(null), CancellationToken.None);
 
@@ -158,6 +317,21 @@ public sealed class DigitalOceanReadTests
         Assert.Equal("blog-0203", second.Domain);
         Assert.Equal(PanelAccountStatus.Suspended, second.Status);
         Assert.Equal("s-2vcpu-4gb", second.PackageName);
+    }
+
+    /// <summary>
+    /// A droplet that carries no service tag was not created by this plugin and is never listed as suspended, even
+    /// when a service of the host is.
+    /// </summary>
+    [Fact]
+    public async Task ListServers_DropletWithoutAServiceTag_IsActive()
+    {
+        Harness.Cloud.AddDroplet("stranger-0001", "off", serviceId: null);
+        await Harness.State.SetSuspendedAsync(ProviderHarness.ServiceId, true, CancellationToken.None);
+
+        var result = await Harness.Provider.ListServersAsync(List(null), CancellationToken.None);
+
+        Assert.Equal(PanelAccountStatus.Active, Assert.Single(result.Accounts).Status);
     }
 
     /// <summary>
@@ -262,6 +436,7 @@ public sealed class DigitalOceanReadTests
             ProviderHarness.Settings(ProviderHarness.Region),
             Harness.Log,
             new FakePanelTransport(new UnreachablePlatform()),
+            Harness.Store,
             Harness.Clock);
 
         var result = await provider.TestServerConnectionAsync(

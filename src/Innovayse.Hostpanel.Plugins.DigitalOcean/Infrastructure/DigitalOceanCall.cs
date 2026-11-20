@@ -34,6 +34,22 @@ internal sealed record DigitalOceanCall(
     }
 
     /// <summary>
+    /// Describes a read of something that may legitimately not be there for this droplet, such as metrics of a droplet
+    /// without the monitoring agent. An answer that says the input cannot be processed is final for it.
+    /// </summary>
+    /// <param name="operation">The label of the call.</param>
+    /// <param name="path">The path below the version segment.</param>
+    /// <param name="query">The query arguments.</param>
+    /// <returns>The call.</returns>
+    public static DigitalOceanCall Probe(
+        string operation,
+        string path,
+        IReadOnlyList<KeyValuePair<string, string>> query)
+    {
+        return new DigitalOceanCall(HttpMethod.Get, operation, path, query, null, true);
+    }
+
+    /// <summary>
     /// Describes a call that changes something that exists. An answer that says the input cannot be processed is not
     /// final for it: it also covers a droplet that is busy for a moment.
     /// </summary>

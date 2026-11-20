@@ -5,7 +5,8 @@ using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 
 /// <summary>
-/// A droplet of DigitalOcean as far as the plugin needs to know it.
+/// A droplet of DigitalOcean as far as the plugin needs to know it. Whether the host suspended it is not a fact of the
+/// platform: the plugin keeps that in its own store (see <c>IDigitalOceanServiceState</c>).
 /// </summary>
 /// <param name="Id">The platform's numeric id of the droplet; its decimal text is the provisioning reference.</param>
 /// <param name="Name">The droplet name. DigitalOcean does not keep names unique.</param>
@@ -23,6 +24,9 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 /// <param name="DiskBytes">
 /// The size of the disk in bytes, or <see langword="null"/> when the platform does not say.
 /// </param>
+/// <param name="TransferBytes">
+/// The public traffic the size includes in bytes, or <see langword="null"/> when the platform does not say.
+/// </param>
 internal sealed record DigitalOceanDroplet(
     long Id,
     string Name,
@@ -33,7 +37,8 @@ internal sealed record DigitalOceanDroplet(
     string? Ipv4Address,
     string? Ipv6Address,
     long? MemoryBytes,
-    long? DiskBytes)
+    long? DiskBytes,
+    long? TransferBytes)
 {
     /// <summary>
     /// Gets the provisioning reference of the droplet: its id as decimal text.
@@ -41,29 +46,13 @@ internal sealed record DigitalOceanDroplet(
     public string Reference => Id.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Gets a value indicating whether the host suspended the droplet.
-    /// </summary>
-    public bool IsSuspended => DigitalOceanTags.IsSuspended(Tags);
-
-    /// <summary>
-    /// Gets a value indicating whether a plan change powered the droplet off while it was running and has yet to power
-    /// it on again.
-    /// </summary>
-    public bool IsAwaitingPowerOn => DigitalOceanTags.WasRunningBeforeChange(Tags);
-
-    /// <summary>
-    /// Gets the power state the host shows: suspended wins over the platform's status; a status in between has none.
+    /// Gets the power state the platform reports; a status in between has none. A suspension is not part of it.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The status is not a defined status.</exception>
     public VirtualServerPowerState? PowerState
     {
         get
         {
-            if (IsSuspended)
-            {
-                return VirtualServerPowerState.Suspended;
-            }
-
             return Status switch
             {
                 DigitalOceanDropletStatus.Active => VirtualServerPowerState.Running,

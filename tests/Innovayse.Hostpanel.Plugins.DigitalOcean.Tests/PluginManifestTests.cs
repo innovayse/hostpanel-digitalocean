@@ -3,8 +3,10 @@ using System.Text.Json.Serialization;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Manifest;
 using Hostpanel.Sdk.Plugins.Provisioning;
+using Hostpanel.Sdk.Plugins.Store;
 using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Application;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Support;
 
@@ -85,28 +87,67 @@ public sealed class PluginManifestTests
 
     /// <summary>
     /// The provider has the one public constructor the host activates, and it takes the configuration and the transport
-    /// the host always hands over.
+    /// the host always hands over, and the plugin store its state lives in.
     /// </summary>
     [Fact]
-    public void Provider_HasOnePublicConstructorThatTakesTheConfigurationAndTheTransport()
+    public void Provider_HasOnePublicConstructorThatTakesTheConfigurationTheTransportAndTheStore()
     {
         var constructor = Assert.Single(typeof(DigitalOceanProvisioningProvider).GetConstructors());
 
         Assert.Contains(constructor.GetParameters(), parameter => parameter.ParameterType.Name == "IConfiguration");
         Assert.Contains(constructor.GetParameters(), parameter => parameter.ParameterType == typeof(IPanelTransport));
+        Assert.Contains(constructor.GetParameters(), parameter => parameter.ParameterType == typeof(IPluginStore));
     }
 
     /// <summary>
-    /// The plugin declares one setting, the region, a required text whose key is the one the code reads.
+    /// The manifest declares exactly the settings the code reads, under the keys of <c>DigitalOceanConfigKeys</c>:
+    /// the region is required, every option is optional, and the flags default to what the plugin always did.
     /// </summary>
     [Fact]
-    public void Manifest_DeclaresTheRegionSettingTheCodeReads()
+    public void Manifest_DeclaresTheSettingsTheCodeReads()
     {
-        var setting = Assert.Single(Load().GetSettings());
+        var settings = Load().GetSettings().ToDictionary(setting => setting.Key);
 
-        Assert.Equal(DigitalOceanConfigKeys.Region, setting.Key);
-        Assert.Equal(PluginSettingType.Text, setting.Type);
-        Assert.True(setting.Required);
+        Assert.Equal(
+            [
+                DigitalOceanConfigKeys.Region,
+                DigitalOceanConfigKeys.Ipv6,
+                DigitalOceanConfigKeys.Monitoring,
+                DigitalOceanConfigKeys.Backups,
+                DigitalOceanConfigKeys.VpcUuid,
+                DigitalOceanConfigKeys.ResizeDisk,
+            ],
+            Load().GetSettings().Select(setting => setting.Key).ToArray());
+        Assert.Equal(PluginSettingType.Text, settings[DigitalOceanConfigKeys.Region].Type);
+        Assert.True(settings[DigitalOceanConfigKeys.Region].Required);
+        Assert.Equal(PluginSettingType.Text, settings[DigitalOceanConfigKeys.VpcUuid].Type);
+        Assert.All(
+            settings.Values.Where(setting => setting.Key != DigitalOceanConfigKeys.Region),
+            setting => Assert.False(setting.Required));
+    }
+
+    /// <summary>
+    /// The flags are boolean settings whose defaults match what the code assumes for a setting that was never saved.
+    /// </summary>
+    [Fact]
+    public void Manifest_FlagSettings_AreBooleansWithTheDefaultsOfTheCode()
+    {
+        var settings = Load().GetSettings().ToDictionary(setting => setting.Key);
+        var defaults = DigitalOceanSettings.Read("fra1", null, null, null, null, null)
+            ?? throw new InvalidOperationException("The defaults do not read.");
+
+        (string Key, bool Expected)[] flags =
+        [
+            (DigitalOceanConfigKeys.Ipv6, defaults.Droplet.Ipv6),
+            (DigitalOceanConfigKeys.Monitoring, defaults.Droplet.Monitoring),
+            (DigitalOceanConfigKeys.Backups, defaults.Droplet.Backups),
+            (DigitalOceanConfigKeys.ResizeDisk, defaults.ResizeDisk),
+        ];
+        foreach (var (key, expected) in flags)
+        {
+            Assert.Equal(PluginSettingType.Boolean, settings[key].Type);
+            Assert.Equal(expected.ToString().ToLowerInvariant(), settings[key].Default);
+        }
     }
 
     /// <summary>

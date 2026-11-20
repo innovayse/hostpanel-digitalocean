@@ -1,7 +1,6 @@
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Provisioning;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Application.Interfaces;
-using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
 using Microsoft.Extensions.Logging;
@@ -11,9 +10,10 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Application;
 /// <summary>
 /// Start, stop, reboot, suspend and unsuspend. Every operation reads the droplet first and acts only when its state is
 /// not already the wanted one, so a repeat is a success. A power off asks the system to shut down and cuts the power
-/// only when that does not end. DigitalOcean has no suspension: a suspended droplet is powered off and carries the
-/// <see cref="DigitalOceanTags.Suspended"/> tag, and a start, a reboot and a plan change are refused for it until the
-/// tag is removed. The tag is written before the power off, so a client cannot start a droplet between the two steps.
+/// only when that does not end. DigitalOcean has no suspension: a suspended service is marked in the plugin's own store
+/// (<see cref="IDigitalOceanServiceState"/>) and its droplet is powered off, and a start, a reboot and a plan change
+/// are refused for it until the mark is cleared. The mark is written before the power off, so a client cannot start a
+/// droplet between the two steps.
 /// </summary>
 internal sealed class DigitalOceanPowerOperations
 {
@@ -23,12 +23,19 @@ internal sealed class DigitalOceanPowerOperations
     private readonly ILogger _logger;
 
     /// <summary>
+    /// Where the suspension of a service is kept.
+    /// </summary>
+    private readonly IDigitalOceanServiceState _state;
+
+    /// <summary>
     /// Initializes the operations.
     /// </summary>
     /// <param name="logger">Structured logger.</param>
-    public DigitalOceanPowerOperations(ILogger logger)
+    /// <param name="state">Where the suspension of a service is kept.</param>
+    public DigitalOceanPowerOperations(ILogger logger, IDigitalOceanServiceState state)
     {
         _logger = logger;
+        _state = state;
     }
 
     /// <summary>
@@ -53,7 +60,7 @@ internal sealed class DigitalOceanPowerOperations
         }
 
         var droplet = loaded.Value;
-        if (droplet.IsSuspended)
+        if (await _state.IsSuspendedAsync(service.ServiceId, ct))
         {
             return PanelActionResult.Refused(PanelRefusalReason.AccessDenied);
         }
@@ -129,7 +136,7 @@ internal sealed class DigitalOceanPowerOperations
         }
 
         var droplet = loaded.Value;
-        if (droplet.IsSuspended)
+        if (await _state.IsSuspendedAsync(service.ServiceId, ct))
         {
             return PanelActionResult.Refused(PanelRefusalReason.AccessDenied);
         }
@@ -150,14 +157,14 @@ internal sealed class DigitalOceanPowerOperations
     }
 
     /// <summary>
-    /// Suspends a droplet: tags it, then powers it off.
+    /// Suspends a droplet: marks the service as suspended, then powers the droplet off.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="service">The service and its droplet.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
-    /// <c>AlreadyApplied</c> for a droplet that is tagged and off, otherwise <c>Succeeded</c> once both steps are
-    /// in place.
+    /// <c>AlreadyApplied</c> for a service that is marked and a droplet that is off, otherwise <c>Succeeded</c> once
+    /// both steps are in place.
     /// </returns>
     /// <exception cref="DigitalOceanApiException">
     /// The droplet is busy, or the platform answered something that leaves the outcome unknown.
@@ -173,14 +180,9 @@ internal sealed class DigitalOceanPowerOperations
         var droplet = loaded.Value;
         DigitalOceanDropletAccess.RequireSettled(droplet);
         var changed = false;
-        if (!droplet.IsSuspended)
+        if (!await _state.IsSuspendedAsync(service.ServiceId, ct))
         {
-            var tagged = await api.AddTagAsync(droplet.Id, DigitalOceanTags.Suspended, ct);
-            if (tagged.Failure is { } notTagged)
-            {
-                return DigitalOceanDropletAccess.ActionFor(notTagged);
-            }
-
+            await _state.SetSuspendedAsync(service.ServiceId, true, ct);
             changed = true;
         }
 
@@ -204,13 +206,13 @@ internal sealed class DigitalOceanPowerOperations
     }
 
     /// <summary>
-    /// Lifts a suspension by removing the tag. The droplet stays off until the host starts it.
+    /// Lifts a suspension by clearing the mark. The droplet stays off until the host starts it.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="service">The service and its droplet.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
-    /// <c>AlreadyApplied</c> for a droplet that is not tagged, otherwise the outcome of removing the tag.
+    /// <c>AlreadyApplied</c> for a service that is not suspended, otherwise <c>Succeeded</c>.
     /// </returns>
     /// <exception cref="DigitalOceanApiException">
     /// The droplet is busy, or the platform answered something that leaves the outcome unknown.
@@ -226,18 +228,13 @@ internal sealed class DigitalOceanPowerOperations
             return DigitalOceanDropletAccess.ActionFor(missing);
         }
 
-        var droplet = loaded.Value;
-        if (!droplet.IsSuspended)
+        if (!await _state.IsSuspendedAsync(service.ServiceId, ct))
         {
             return PanelActionResult.AlreadyDone();
         }
 
-        var cleared = await api.RemoveTagAsync(droplet.Id, DigitalOceanTags.Suspended, ct);
-        if (cleared.Failure is null)
-        {
-            _logger.LogInformation("DigitalOcean droplet of service {ServiceId} unsuspended.", service.ServiceId);
-        }
-
-        return DigitalOceanDropletAccess.ActionFor(cleared, PanelActionResult.Done());
+        await _state.SetSuspendedAsync(service.ServiceId, false, ct);
+        _logger.LogInformation("DigitalOcean droplet of service {ServiceId} unsuspended.", service.ServiceId);
+        return PanelActionResult.Done();
     }
 }

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "digitalocean",
   "name": "DigitalOcean",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Innovayse",
   "description": "Virtual servers on DigitalOcean: create, start, stop, reboot, suspend, unsuspend, terminate, change plan, usage, plan and image lists and droplet listing. Options for IPv6, monitoring, backups, a private network and disk growth.",
   "type": "Provisioning",

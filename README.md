@@ -5,10 +5,13 @@
 
 A virtual server plugin for [Hostpanel](https://github.com/innovayse/hostpanel) that runs droplets on DigitalOcean. It
 is owned and published by Innovayse. It is an external plugin: a separate .NET class library that references only the
-published `Hostpanel.Sdk` package and implements `IVirtualServerPlugin` and `IVirtualServerListPlugin`.
+published `Hostpanel.Sdk` package and implements `IVirtualServerPlugin`, `IVirtualServerListPlugin`,
+`IVirtualServerSnapshotPlugin` and `IVirtualServerFirewallPlugin`.
 
-- Plugin id: `digitalocean`, type `Provisioning`, capabilities `virtualServer` and `virtualServerList`, server module
-  `digitalocean`, manifest version 2.
+- Plugin id: `digitalocean`, type `Provisioning`, capabilities `virtualServer`, `virtualServerList`,
+  `virtualServerSnapshots` and `virtualServerFirewall`, server module
+  `digitalocean`, manifest version 2, `minHostVersion` 0.8.0 (the first host that fills the product options and the
+  pending outcome of SDK 3.11.0).
 - SDK: `Hostpanel.Sdk` **3.11.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - License: proprietary, all rights reserved by Innovayse (see `LICENSE`).
@@ -31,7 +34,13 @@ by its slug (for example `s-1vcpu-2gb`), and an image is a distribution image, n
 | Rebuild | none | `NotSupported` for a droplet that exists (`NotFound` for one that does not). The rebuild action takes no first boot configuration, so the password the host sends cannot be applied, and the plugin does not pretend. |
 | Change plan | `shutdown` and `power_off`, `resize`, `power_on` actions, the plugin's own store | The disk grows to the size of the new plan only when the `resizeDisk` setting is on (the default), which cannot be undone, so a plan with a smaller disk than the droplet has is refused either way. A running droplet is marked with the key `was-running:<service id>` in the plugin's store before it is powered off and the key is removed after it is powered on, so a retry after an interruption, also one that finds the droplet already on the new size, still starts it again. A droplet that was off stays off. When the platform refuses the power off or the resize outright, the droplet is powered on again if it was running and stopped, the key is removed, and the refusal is the answer; if powering it on is itself refused, the key stays and that refusal is the answer. A service the host has no reference for is found by its service tag. |
 | Reset root password | none | `NotSupported` for a droplet that exists. The password reset action mails a generated password to the account owner and cannot set the one the host sends. |
-| Console | none | DigitalOcean offers no console session over its API: `NotSupported`. |
+| Console | none | DigitalOcean offers no console session over its API: `NotSupported`, and `virtualServerConsole` is not declared. |
+| Backups | none | `virtualServerBackups` is not declared: the SDK contract check wants every repeat of a backup create and delete to answer `Succeeded`, `AlreadyApplied` or `Pending`, and DigitalOcean backups are switched on or off for a droplet as a whole, not taken or deleted one by one. Backups stay what they were: the `backups` option turns the automatic backups on at a create. |
+| List snapshots | `GET /droplets/{id}/snapshots` | Every page is read. The list holds snapshots and automatic backups, told apart by `type`; only the snapshots are listed, so a backup is never offered. The id is the snapshot's numeric id, the size is `size_gigabytes` in bytes (1024 based). |
+| Take a snapshot | `GET /droplets/{id}/snapshots`, `POST /droplets/{id}/actions` with `snapshot` | A snapshot takes minutes, so the call answers `Pending` at once and the host repeats it. A snapshot of that name in the list is `AlreadyApplied`. The action id the platform returned is kept in the plugin's store (`pending:snapshot:<service id>`), so a repeat reads that action (`Pending` while it runs, and once when it ended but the list does not show the snapshot yet; when the list is read again and still lacks the snapshot, the call answers `AlreadyApplied` and the key is cleared, so it is never pending for ever) and never starts a second snapshot, which would bill. An action that errored is forgotten and the snapshot is started again. A name that is empty, longer than 255 characters or holds a control character is refused (`Other`) without a request, a suspended service is refused (`AccessDenied`), and a locked droplet makes the call throw so the host retries. DigitalOcean documents no error id for a droplet at its snapshot limit, so that case is not `LimitReached`: it is the same 422 as every other and is thrown. |
+| Restore a snapshot | `GET /droplets/{id}/snapshots`, `POST /droplets/{id}/actions` with `rebuild` and the snapshot id | Only an id the droplet's own list shows is restored (`NotFound` otherwise, also for a backup, an id of another droplet and text that is not an id). The call answers `Pending` and the host repeats it; the rebuild is sent once. The intent to send it is written to `pending:restore:<service id>` before the request, and the action id replaces it once the platform answers. A repeat that finds only the intent (the answer was lost, or the store write after it failed) reads the recent actions of the droplet and goes on from a rebuild started since the intent, so it never sends a second destructive rebuild; DigitalOcean does not say which image a rebuild is for, so any rebuild of the droplet since the intent counts. A repeat that finds no such rebuild sends it. The repeat that finds the action completed answers `Succeeded`. A suspended service is refused. The rebuild replaces the disk, so the host sends it only on the client's explicit request. |
+| Delete a snapshot | `GET /droplets/{id}/snapshots`, `DELETE /snapshots/{id}` | Only a snapshot the droplet's list shows is deleted. An id the list does not show, an automatic backup, an id of another droplet and text that is not an id are `AlreadyApplied` without a delete, so a snapshot of someone else is never removed. A `404` at the delete is `AlreadyApplied`. |
+| Firewall rules | `GET /firewalls`, `POST /firewalls`, `PUT /firewalls/{id}`, `DELETE /firewalls/{id}` | The rules are one cloud firewall named `hostpanel-<service id>` and applied to the droplet only; see "Firewall" below. |
 | Usage | `GET /droplets/{id}`, `GET /monitoring/metrics/droplet/cpu`, `memory_total`, `memory_available` | Power state, and the memory, disk and included traffic of the size in bytes. For a running droplet that is not suspended also the processor load (the share of the growth of the processor time counters that was not idle, over the last five minutes) and the memory in use (total less available). A droplet without the monitoring agent, a token that may not read metrics or an answer the plugin cannot read leave those two figures out; they are not a refusal. No disk in use and no traffic used: DigitalOcean reports traffic only as a rate series and the SDK usage has no place for a series yet. |
 | Plans, images | `GET /sizes`, `GET /images?type=distribution` | Every page is read. Sizes that cannot be ordered, sizes the configured region does not offer (a size that names no regions is not trusted), and images that are private, retired or not available, are left out. With no region setting the sizes are not filtered by region. |
 | List servers | `GET /droplets` | Pages of 200; the cursor is the next page number. A droplet whose service tag names a suspended service is listed as suspended (one read of the plugin's store per tagged droplet). |
@@ -80,12 +89,52 @@ The host server record supplies the **host name** `api.digitalocean.com`, SSL on
 | `vpcUuid` | The UUID of the private network (VPC) new droplets join. Empty means the default network of the region. |
 | `resizeDisk` | `true` or `false`, default `true`: grow the disk to the size of the new plan on a plan change. DigitalOcean cannot undo this. |
 
-The options are plugin wide: the SDK cannot yet pass them per product (tracked in innovayse/hostpanel-sdk#95). A flag that is neither `true` nor `false`, or a network id that is not a UUID, refuses a create and a plan change (`Other`) without a request. `serverAccountIdLabel` is not needed for DigitalOcean: one server record is one account and its API token, so the manifest leaves it out.
+### Options per product
 
-The plugin keeps two kinds of mark in the plugin store the host provides, one key per service: `suspended:<service id>` while a service is suspended and `was-running:<service id>` while a plan change has powered a running droplet off. Nothing but the service tag `hostpanel-service-<service id>`, which lets a retried create recognise its own droplet, is ever written on a droplet. The host caps the keys of a plugin store (1000 by default), so that many services suspended or being moved at the same moment is the limit.
+The settings above are the defaults for the whole plugin. A product can make its own choice for `ipv6`, `monitoring`,
+`backups`, `vpcUuid` and `resizeDisk`: the host stores it next to the plan and sends it in `ProductOptions` of a create
+and of a plan change, under the same names. A choice the product makes wins over the setting of the same name, and a
+choice it leaves out, or leaves empty, keeps the setting, so an operator who only uses settings sees no change.
+`ipv6`, `monitoring`, `backups` and `vpcUuid` apply to a create and `resizeDisk` to a plan change; a name the plugin
+does not know is ignored. A flag that is neither `true` nor `false`, or a network id that is not a UUID, in a setting or
+in a choice of the product, refuses a create and a plan change (`Other`) without a request. `resizeDisk` cannot be
+undone on DigitalOcean: leave it off for a product whose droplets may move to a smaller plan later.
+`serverAccountIdLabel` is not needed for DigitalOcean: one server record is one account and its API token, so the
+manifest leaves it out.
+
+The plugin keeps a few marks in the plugin store the host provides, one key per service: `suspended:<service id>` while a service is suspended, `was-running:<service id>` while a plan change has powered a running droplet off, `pending:snapshot:<service id>` and `pending:restore:<service id>` while a snapshot or a restore runs (the action id and a digest of the snapshot name or id, never the name itself; before a rebuild is sent, the digest and the time of the intent with no action id), and `firewall:<service id>` once the plugin made a firewall for the service. A terminate removes all of them. Nothing but the service tag `hostpanel-service-<service id>`, which lets a retried create recognise its own droplet, is ever written on a droplet. The host caps the keys of a plugin store (1000 by default), so that many services with such a mark at the same moment is the limit.
+
+### Firewall
+
+The host's rules become one DigitalOcean cloud firewall named `hostpanel-<service id>` and applied to the droplet only.
+The plugin reads, replaces and deletes only a firewall of that name that holds the droplet. The firewalls of the
+customer are never read, changed or deleted, and the droplet may also be in other firewalls, whose rules add up with
+ours on the platform's side. A cloud firewall only allows traffic, so:
+
+- A rule that denies is refused, and so is a rule for any protocol (`Any`), and a rule with invalid ports or an address
+  that is not an IP address or a network. The whole set is refused (`Other`) before any request is sent.
+- A rule that carries a description is refused (`Other`) before any request, because a cloud firewall rule has no description and the text would be dropped silently.
+- A direction with no rule drops all of its traffic. A set that has inbound rules and no outbound rule would cut the
+  droplet off, so the plugin adds the rules that allow all outbound traffic (TCP and UDP on every port, and ICMP, to
+  any address) and hides them again when the rules are read back, so the set reads back as it was written. A set that has outbound rules and no inbound rule would lock the droplet out, SSH included, so it gets the same rules that allow all inbound traffic, from any address, hidden again on read.
+- A set with no rule has no firewall: the plugin deletes its firewall, because a firewall with no rule would drop all
+  traffic. A repeat is `AlreadyApplied`.
+- A rule with no ports is every port (`0` on the platform's side, also what ICMP has), a rule with no address is any
+  address (`0.0.0.0/0` and `::/0`), and each rule of the host is one rule of the firewall, so a set that was written
+  reads back the same. A set the firewall already holds is `AlreadyApplied`, without a change.
+- A terminate deletes the firewall the plugin made, once the droplet is deleted, and only when the plugin's store says it
+  made one. A token that may not manage firewalls does not hold the terminate back: the refusal is logged and the
+  droplet, which bills, is deleted.
+- The token must be allowed to manage firewalls. A
+  token that may not gets `AccessDenied` for the firewall calls.
+- DigitalOcean documents no limit on the number of rules, so none is checked and `LimitReached` is never reported.
+
 
 ## Behaviour to know
 
+- The `Pending` outcome is used only by the snapshot and the restore. Power on, stop, reboot, suspend and the plan change
+  wait for their action inside the call and answer `Succeeded` or
+  `AlreadyApplied`; answering `Pending` for power, reboot and resize is not implemented in this release.
 - The root password a client asked for is written into the cloud-init user data of the create. DigitalOcean keeps the
   user data with the droplet and serves it to the droplet's own processes through the metadata service for as long as
   the droplet lives, so anyone who can run a command inside the droplet can read the root password from there. Tell
@@ -147,6 +196,23 @@ test account before the first release:
   relaxing it.
 - A size lists every region it is offered in under `regions`, so a size that is not offered in the configured region is
   recognised from that list, as the plan list and the create rely on.
+- `GET /droplets/{id}/snapshots` lists `id` (a number), `name`, `created_at`, `size_gigabytes` and a `type` of `snapshot`
+  or `backup`, and the snapshot made by a `snapshot` action appears in it once the action completed. The `snapshot`
+  action takes a `name`, and a droplet held by another action answers 422.
+- The `rebuild` action takes the numeric id of a snapshot as `image`, and replaces the disk by it.
+- `DELETE /snapshots/{id}` answers 204, and 404 with `not_found` for a snapshot that is gone.
+- A cloud firewall takes `name`, `inbound_rules`, `outbound_rules`, `droplet_ids` and `tags`, in a `POST` and in a `PUT`
+  that replaces the whole description. A rule has `protocol`, `ports` and `sources` (inbound) or `destinations`
+  (outbound) with `addresses`; a rule without `action` allows.
+- An ICMP rule is accepted with `ports` `0`: the documentation says only that an ICMP rule always reads back as `0`, and
+  its examples hold no ICMP rule. The all outbound rules the plugin adds contain one, so a `422` on the first
+  create of a firewall points here.
+- A firewall with an empty direction drops all of that direction's traffic, which is why the plugin adds the rules that
+  allow all traffic of a direction to a set that names none for it.
+- `GET /firewalls` lists every firewall of the account with its `droplet_ids`, and the names of the firewalls the
+  plugin makes are accepted (letters, digits and hyphens).
+- A `422` on a snapshot of a droplet at its snapshot limit, and a `422` on a snapshot name the platform does not accept,
+  are the same answer as a locked droplet, which is why neither is mapped to a refusal.
 
 ## Development
 

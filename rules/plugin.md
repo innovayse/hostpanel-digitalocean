@@ -30,9 +30,13 @@ creates the plugin and the plugin has to compose itself. `Architecture/LayerDepe
 ## The manifest (`plugin.json`)
 
 - `id` is the plugin id: lower case, digits and single hyphens, never changed after release.
-- `author` is `Innovayse`. `type` is `Provisioning`. `capabilities` lists `virtualServer` and `virtualServerList`, the two
-  interfaces the provider implements. `serverModules` lists the module ids the plugin serves.
-- `settings` declares the one setting the plugin reads, `region`, with the key written once in `DigitalOceanConfigKeys`.
+- `author` is `Innovayse`. `type` is `Provisioning`. `capabilities` lists `virtualServer`, `virtualServerList`,
+  `virtualServerSnapshots` and `virtualServerFirewall`, the interfaces the provider implements, and never `virtualServerBackups`
+  or `virtualServerConsole`, which it does not implement. `minHostVersion` is 0.8.0, because the plugin uses members of SDK 3.11.0.
+  `serverModules` lists the module ids the plugin serves.
+- `settings` declares the settings the plugin reads, with the keys written once in `DigitalOceanConfigKeys`. The names of the
+  five choices a product can also make through the host's `ProductOptions` (`ipv6`, `monitoring`, `backups`, `vpcUuid`,
+  `resizeDisk`) are written once in `DigitalOceanOptionNames`; a choice of the product wins over the setting.
 - `entryPoint` is the full name of the provider class and must be updated if the class moves.
 - `version` equals `<Version>` in the project file and the release tag, without the `v`.
 
@@ -55,6 +59,13 @@ creates the plugin and the plugin has to compose itself. `Architecture/LayerDepe
 - **Never report a password as set when it was not.** DigitalOcean can apply a root password only in the first boot
   configuration of a create, so a rebuild and a root password reset are `NotSupported`.
 - **A refusal is decided from the HTTP status and the platform's error id only**, never from its message text.
+- **A snapshot and a restore take minutes, so the call answers `Pending` and a repeat finishes it.** The action id the
+  platform returned is kept in the plugin store with a digest of what it is for, so a repeat reads the action and never
+  starts a second snapshot, which bills, or a second destructive rebuild. Only a snapshot the droplet's own list shows is
+  restored or deleted.
+- **The firewall of a service is one cloud firewall named for the service.** The plugin never reads, changes or deletes a
+  firewall of the customer, a rule a cloud firewall cannot say (deny, any protocol) is refused before a request, and an
+  empty set deletes the firewall instead of leaving one that drops all traffic.
 - **Every call has a deadline and a limit on the bytes it reads.**
 - **Every operation is idempotent**, as the SDK contract states. A create is keyed on the droplet name and the tag of the
   service, because DigitalOcean keeps no name unique.

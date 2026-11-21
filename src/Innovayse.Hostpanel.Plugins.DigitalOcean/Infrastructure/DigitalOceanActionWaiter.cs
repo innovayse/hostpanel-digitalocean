@@ -54,26 +54,38 @@ internal sealed class DigitalOceanActionWaiter
         while (!HasCompleted(state))
         {
             await PauseAsync(DigitalOceanOperations.GetAction, deadline, ct);
-            var reply = await _sender.SendAsync<DigitalOceanActionEnvelopeWire>(
-                DigitalOceanCall.Get(DigitalOceanOperations.GetAction, DigitalOceanPaths.Action(actionId), []),
-                ct);
-            if (reply.Failure is not null)
-            {
-                // A refusal to show the action says nothing about how the action ended, so it is not an action that
-                // failed.
-                throw new DigitalOceanApiException(
-                    DigitalOceanApiFailureKind.InvalidAnswer,
-                    DigitalOceanOperations.GetAction,
-                    "the action could not be read");
-            }
-
-            var action = reply.Value.Action
-                ?? throw new DigitalOceanApiException(
-                    DigitalOceanApiFailureKind.InvalidAnswer,
-                    DigitalOceanOperations.GetAction,
-                    "the answer holds no action");
-            state = DigitalOceanActionStates.Parse(action.Status);
+            state = await ReadStateAsync(actionId, ct);
         }
+    }
+
+    /// <summary>
+    /// Reads an action once.
+    /// </summary>
+    /// <param name="actionId">The id of the action.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The state of the action, which may be errored or unknown: the caller judges it.</returns>
+    /// <exception cref="DigitalOceanApiException">The action could not be read.</exception>
+    public async Task<DigitalOceanActionState> ReadStateAsync(long actionId, CancellationToken ct)
+    {
+        var reply = await _sender.SendAsync<DigitalOceanActionEnvelopeWire>(
+            DigitalOceanCall.Get(DigitalOceanOperations.GetAction, DigitalOceanPaths.Action(actionId), []),
+            ct);
+        if (reply.Failure is not null)
+        {
+            // A refusal to show the action says nothing about how the action ended, so it is not an action that
+            // failed.
+            throw new DigitalOceanApiException(
+                DigitalOceanApiFailureKind.InvalidAnswer,
+                DigitalOceanOperations.GetAction,
+                "the action could not be read");
+        }
+
+        var action = reply.Value.Action
+            ?? throw new DigitalOceanApiException(
+                DigitalOceanApiFailureKind.InvalidAnswer,
+                DigitalOceanOperations.GetAction,
+                "the answer holds no action");
+        return DigitalOceanActionStates.Parse(action.Status);
     }
 
     /// <summary>

@@ -303,6 +303,136 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
             ct);
     }
 
+    /// <inheritdoc/>
+    public async Task<DigitalOceanResult<IReadOnlyList<DigitalOceanSnapshot>>> ListSnapshotsAsync(
+        long id,
+        CancellationToken ct)
+    {
+        var snapshots = await ReadAllAsync<DigitalOceanSnapshotsWire, DigitalOceanSnapshot>(
+            DigitalOceanOperations.ListSnapshots,
+            DigitalOceanPaths.DropletSnapshots(id),
+            [],
+            DigitalOceanWireMapper.ToSnapshotPage,
+            ct);
+        return snapshots.Failure is { } failure
+            ? DigitalOceanResult<IReadOnlyList<DigitalOceanSnapshot>>.Fail(failure)
+            : DigitalOceanResult<IReadOnlyList<DigitalOceanSnapshot>>.Accept(
+                snapshots.Value.DistinctBy(snapshot => snapshot.Id).ToList());
+    }
+
+    /// <inheritdoc/>
+    public Task<DigitalOceanResult<DigitalOceanStartedAction>> StartSnapshotAsync(
+        long id,
+        string name,
+        CancellationToken ct)
+    {
+        return StartAsync(
+            DigitalOceanOperations.CreateSnapshot,
+            id,
+            new DigitalOceanSnapshotActionWire(DigitalOceanActionTypes.Snapshot, name),
+            ct);
+    }
+
+    /// <inheritdoc/>
+    public Task<DigitalOceanResult<DigitalOceanStartedAction>> StartRebuildAsync(
+        long id,
+        long snapshotId,
+        CancellationToken ct)
+    {
+        return StartAsync(
+            DigitalOceanOperations.Rebuild,
+            id,
+            new DigitalOceanRebuildActionWire(DigitalOceanActionTypes.Rebuild, snapshotId),
+            ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<DigitalOceanResult<IReadOnlyList<DigitalOceanStartedAction>>> ListRebuildsAsync(
+        long id,
+        DateTimeOffset since,
+        CancellationToken ct)
+    {
+        var call = DigitalOceanCall.Get(
+            DigitalOceanOperations.ListActions,
+            DigitalOceanPaths.DropletActions(id),
+            PageQuery(DigitalOceanPaging.FirstPage, DigitalOceanPaging.PageSize));
+        var reply = await _sender.SendAsync<DigitalOceanActionsWire>(call, ct);
+        return reply.Failure is { } failure
+            ? DigitalOceanResult<IReadOnlyList<DigitalOceanStartedAction>>.Fail(failure)
+            : DigitalOceanResult<IReadOnlyList<DigitalOceanStartedAction>>.Accept(
+                DigitalOceanWireMapper.ToRebuilds(reply.Value, since));
+    }
+
+    /// <inheritdoc/>
+    public Task<DigitalOceanResult> DeleteSnapshotAsync(long snapshotId, CancellationToken ct)
+    {
+        var call = DigitalOceanCall.Delete(
+            DigitalOceanOperations.DeleteSnapshot,
+            DigitalOceanPaths.Snapshot(snapshotId),
+            null);
+        return _sender.SendEmptyAsync(call, ct);
+    }
+
+    /// <inheritdoc/>
+    public Task<DigitalOceanActionState> GetActionStateAsync(long actionId, CancellationToken ct)
+    {
+        return _waiter.ReadStateAsync(actionId, ct);
+    }
+
+    /// <inheritdoc/>
+    public Task<DigitalOceanResult<IReadOnlyList<DigitalOceanFirewall>>> FindFirewallsAsync(
+        string name,
+        CancellationToken ct)
+    {
+        return ReadAllAsync<DigitalOceanFirewallsWire, DigitalOceanFirewall>(
+            DigitalOceanOperations.ListFirewalls,
+            DigitalOceanPaths.Firewalls,
+            [],
+            (wire, page) => DigitalOceanFirewallMapper.ToPage(wire, page, name),
+            ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<DigitalOceanResult> CreateFirewallAsync(
+        string name,
+        long dropletId,
+        DigitalOceanFirewallRuleSet rules,
+        CancellationToken ct)
+    {
+        var call = DigitalOceanCall.Order(
+            DigitalOceanOperations.CreateFirewall,
+            DigitalOceanPaths.Firewalls,
+            DigitalOceanFirewallMapper.ToBody(name, dropletId, rules));
+        var reply = await _sender.SendAsync<DigitalOceanFirewallEnvelopeWire>(call, ct);
+        return reply.Failure is { } failure ? DigitalOceanResult.Fail(failure) : DigitalOceanResult.Accept();
+    }
+
+    /// <inheritdoc/>
+    public async Task<DigitalOceanResult> ReplaceFirewallAsync(
+        string id,
+        string name,
+        long dropletId,
+        DigitalOceanFirewallRuleSet rules,
+        CancellationToken ct)
+    {
+        var call = DigitalOceanCall.Replace(
+            DigitalOceanOperations.ReplaceFirewall,
+            DigitalOceanPaths.Firewall(id),
+            DigitalOceanFirewallMapper.ToBody(name, dropletId, rules));
+        var reply = await _sender.SendAsync<DigitalOceanFirewallEnvelopeWire>(call, ct);
+        return reply.Failure is { } failure ? DigitalOceanResult.Fail(failure) : DigitalOceanResult.Accept();
+    }
+
+    /// <inheritdoc/>
+    public Task<DigitalOceanResult> DeleteFirewallAsync(string id, CancellationToken ct)
+    {
+        var call = DigitalOceanCall.Delete(
+            DigitalOceanOperations.DeleteFirewall,
+            DigitalOceanPaths.Firewall(id),
+            null);
+        return _sender.SendEmptyAsync(call, ct);
+    }
+
     /// <summary>
     /// Builds one query argument.
     /// </summary>
@@ -440,11 +570,36 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
         TimeSpan limit,
         CancellationToken ct)
     {
+        var started = await StartAsync(operation, id, body, ct);
+        if (started.Failure is { } failure)
+        {
+            return DigitalOceanResult.Fail(failure);
+        }
+
+        await _waiter.WaitAsync(started.Value.Id, started.Value.State, limit, ct);
+        return DigitalOceanResult.Accept();
+    }
+
+    /// <summary>
+    /// Posts an action of a droplet and returns the action without waiting for it.
+    /// </summary>
+    /// <param name="operation">The label of the call.</param>
+    /// <param name="id">The platform's id of the droplet.</param>
+    /// <param name="body">The body that names the action.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The action the platform accepted, or the refusal.</returns>
+    /// <exception cref="DigitalOceanApiException">The answer holds no action.</exception>
+    private async Task<DigitalOceanResult<DigitalOceanStartedAction>> StartAsync(
+        string operation,
+        long id,
+        object body,
+        CancellationToken ct)
+    {
         var call = DigitalOceanCall.Post(operation, DigitalOceanPaths.DropletActions(id), body);
         var reply = await _sender.SendAsync<DigitalOceanActionEnvelopeWire>(call, ct);
         if (reply.Failure is { } failure)
         {
-            return DigitalOceanResult.Fail(failure);
+            return DigitalOceanResult<DigitalOceanStartedAction>.Fail(failure);
         }
 
         var action = reply.Value.Action;
@@ -456,7 +611,7 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
                 "the answer holds no action");
         }
 
-        await _waiter.WaitAsync(action.Id, DigitalOceanActionStates.Parse(action.Status), limit, ct);
-        return DigitalOceanResult.Accept();
+        return DigitalOceanResult<DigitalOceanStartedAction>.Accept(
+            new DigitalOceanStartedAction(action.Id, DigitalOceanActionStates.Parse(action.Status)));
     }
 }

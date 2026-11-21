@@ -739,4 +739,43 @@ public sealed class DigitalOceanLifecycleTests
             Harness.Cloud.Requests,
             request => request.Path.Contains("/tags", StringComparison.Ordinal));
     }
+
+    /// <summary>
+    /// A choice of the product to leave the disk alone wins over the plugin wide setting, which would grow it.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_ProductOptionSwitchesDiskGrowthOff_SendsDiskFalse()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142");
+        var context = Plan(droplet, "s-2vcpu-4gb") with
+        {
+            ProductOptions = new Dictionary<string, string> { [DigitalOceanConfigKeys.ResizeDisk] = "false" },
+        };
+
+        var result = await Harness.Provider.ChangePlanAsync(context, CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        var resize = Harness.Cloud.Requests.Single(
+            request => request.Body.Contains("\"resize\"", StringComparison.Ordinal));
+        Assert.Equal("""{"type":"resize","size":"s-2vcpu-4gb","disk":false}""", resize.Body);
+        Assert.Equal(50, droplet.DiskGigabytes);
+    }
+
+    /// <summary>
+    /// A choice of the product that cannot be understood refuses the plan change before anything is powered off.
+    /// </summary>
+    [Fact]
+    public async Task ChangePlan_UnusableProductOption_IsRefusedAndNothingIsChanged()
+    {
+        var droplet = Harness.Cloud.AddDroplet("web-0142");
+        var context = Plan(droplet, "s-2vcpu-4gb") with
+        {
+            ProductOptions = new Dictionary<string, string> { [DigitalOceanConfigKeys.ResizeDisk] = "sometimes" },
+        };
+
+        var result = await Harness.Provider.ChangePlanAsync(context, CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.Other, result.Reason);
+        Assert.Empty(Harness.Cloud.ActionTypesPosted(droplet.Id));
+    }
 }

@@ -49,12 +49,12 @@ internal sealed class ProviderHarness
     /// <param name="settings">Further settings by key, such as <c>ipv6</c>, or <see langword="null"/> for none.</param>
     public ProviderHarness(string? region = Region, IReadOnlyDictionary<string, string?>? settings = null)
     {
-        Cloud = new FakeDigitalOcean();
+        Clock = new ManualTimeProvider(Now);
+        Cloud = new FakeDigitalOcean(Clock);
         Store = new InMemoryPluginStore();
         State = new DigitalOceanServiceState(Store);
         Transport = new FakePanelTransport(Cloud);
         Log = new RecordingLogger<DigitalOceanProvisioningProvider>();
-        Clock = new ManualTimeProvider(Now);
         Provider = new DigitalOceanProvisioningProvider(Settings(region, settings), Log, Transport, Store, Clock);
     }
 

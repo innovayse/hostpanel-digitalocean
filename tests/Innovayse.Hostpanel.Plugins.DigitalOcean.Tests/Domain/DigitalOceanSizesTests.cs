@@ -70,4 +70,26 @@ public sealed class DigitalOceanSizesTests
         Assert.Null(DigitalOceanSizes.TerabytesToBytes(double.NaN));
         Assert.Null(DigitalOceanSizes.TerabytesToBytes(double.MaxValue));
     }
+
+    /// <summary>
+    /// The size of a snapshot, in gigabytes that may be fractions, becomes whole bytes.
+    /// </summary>
+    [Fact]
+    public void FractionalGigabytesToBytes_Figure_IsScaled()
+    {
+        Assert.Equal(2_684_354_560L, DigitalOceanSizes.FractionalGigabytesToBytes(2.5));
+        Assert.Equal(0L, DigitalOceanSizes.FractionalGigabytesToBytes(0));
+    }
+
+    /// <summary>
+    /// A missing, negative, not a number or too large size gives nothing instead of a wrong number.
+    /// </summary>
+    [Fact]
+    public void FractionalGigabytesToBytes_MissingNegativeOrTooLarge_GivesNothing()
+    {
+        Assert.Null(DigitalOceanSizes.FractionalGigabytesToBytes(null));
+        Assert.Null(DigitalOceanSizes.FractionalGigabytesToBytes(-1));
+        Assert.Null(DigitalOceanSizes.FractionalGigabytesToBytes(double.NaN));
+        Assert.Null(DigitalOceanSizes.FractionalGigabytesToBytes(double.MaxValue));
+    }
 }

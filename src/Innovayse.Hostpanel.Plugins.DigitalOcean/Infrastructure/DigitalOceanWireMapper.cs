@@ -4,6 +4,7 @@ using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Dtos;
 
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure;
@@ -18,6 +19,11 @@ internal static class DigitalOceanWireMapper
     /// The status word of an image that can be installed.
     /// </summary>
     private const string AvailableImage = "available";
+
+    /// <summary>
+    /// The type word of an image that is a snapshot, as opposed to an automatic backup.
+    /// </summary>
+    private const string SnapshotImage = "snapshot";
 
     /// <summary>
     /// The number of members in a sample: the time and the value.
@@ -148,6 +154,71 @@ internal static class DigitalOceanWireMapper
     }
 
     /// <summary>
+    /// Maps an image of the list of the snapshots of a droplet.
+    /// </summary>
+    /// <param name="wire">The image.</param>
+    /// <returns>
+    /// The snapshot, or <see langword="null"/> for a backup, an image without an id or a name, or one of another kind,
+    /// so the host never sees an entry it could not send back.
+    /// </returns>
+    public static DigitalOceanSnapshot? ToSnapshot(DigitalOceanSnapshotWire wire)
+    {
+        if (wire.Type != SnapshotImage || wire.Id <= 0 || string.IsNullOrWhiteSpace(wire.Name))
+        {
+            return null;
+        }
+
+        var created = DateTimeOffset.TryParse(
+            wire.CreatedAt,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal,
+            out var createdAt);
+        return new DigitalOceanSnapshot(
+            wire.Id,
+            wire.Name,
+            created ? createdAt : null,
+            DigitalOceanSizes.FractionalGigabytesToBytes(wire.SizeGigabytes));
+    }
+
+    /// <summary>
+    /// Maps a page of the images of a droplet to its snapshots, leaving out the backups.
+    /// </summary>
+    /// <param name="wire">The answer.</param>
+    /// <param name="page">The number of the page the answer is for.</param>
+    /// <returns>The page.</returns>
+    public static DigitalOceanPage<DigitalOceanSnapshot> ToSnapshotPage(DigitalOceanSnapshotsWire wire, int page)
+    {
+        var snapshots = (wire.Snapshots ?? []).Select(ToSnapshot).OfType<DigitalOceanSnapshot>().ToList();
+        return new DigitalOceanPage<DigitalOceanSnapshot>(snapshots, NextPage(wire.Links, page), wire.Meta?.Total);
+    }
+
+    /// <summary>
+    /// Picks the rebuilds out of the recent actions of a droplet, keeping the order of the answer.
+    /// </summary>
+    /// <param name="wire">The answer.</param>
+    /// <param name="since">The moment from which a rebuild counts.</param>
+    /// <returns>
+    /// The rebuilds that started at or after the moment. A rebuild whose start time cannot be read is kept, because
+    /// a rebuild that may be the one asked for is never passed over.
+    /// </returns>
+    public static IReadOnlyList<DigitalOceanStartedAction> ToRebuilds(
+        DigitalOceanActionsWire wire,
+        DateTimeOffset since)
+    {
+        return (wire.Actions ?? [])
+            .Where(action => action.Id > 0
+                && action.Type == DigitalOceanActionTypes.Rebuild
+                && (!DateTimeOffset.TryParse(
+                        action.StartedAt,
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal,
+                        out var startedAt)
+                    || startedAt >= since))
+            .Select(action => new DigitalOceanStartedAction(action.Id, DigitalOceanActionStates.Parse(action.Status)))
+            .ToList();
+    }
+
+    /// <summary>
     /// Maps a metrics answer to its series, keeping the first and the last sample of each. A series with no readable
     /// sample at either end is left out, so a figure that cannot be read is absent rather than guessed.
     /// </summary>
@@ -197,7 +268,7 @@ internal static class DigitalOceanWireMapper
     /// <param name="links">The links of the answer, or <see langword="null"/>.</param>
     /// <param name="page">The number of the page the answer is for.</param>
     /// <returns>The number of the next page, or <see langword="null"/> on the last page.</returns>
-    private static int? NextPage(DigitalOceanLinksWire? links, int page)
+    public static int? NextPage(DigitalOceanLinksWire? links, int page)
     {
         return string.IsNullOrEmpty(links?.Pages?.Next) ? null : page + 1;
     }

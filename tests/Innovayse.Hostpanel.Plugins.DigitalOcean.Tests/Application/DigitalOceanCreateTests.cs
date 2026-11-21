@@ -505,4 +505,57 @@ public sealed class DigitalOceanCreateTests
         Assert.Equal(PanelRefusalReason.PackageUnknown, result.Reason);
         Assert.Empty(Harness.Cloud.Droplets);
     }
+
+    /// <summary>
+    /// A choice the product makes wins over the setting of the same name, and a setting the product says nothing
+    /// about stays.
+    /// </summary>
+    [Fact]
+    public async Task Create_ProductOptions_WinOverTheSettings()
+    {
+        var context = ProviderHarness.Create() with
+        {
+            ProductOptions = new Dictionary<string, string>
+            {
+                [DigitalOceanConfigKeys.Ipv6] = "false",
+                [DigitalOceanConfigKeys.Backups] = "true",
+                [DigitalOceanConfigKeys.VpcUuid] = "0a1b2c3d-0000-4000-8000-00000000abcd",
+            },
+        };
+
+        await Harness.Provider.CreateServerAsync(context, CancellationToken.None);
+
+        var order = Harness.Cloud.Requests.Single(
+            request => request.Method == HttpMethod.Post && request.Path == "/v2/droplets");
+        using var body = JsonDocument.Parse(order.Body);
+        Assert.False(body.RootElement.GetProperty("ipv6").GetBoolean());
+        Assert.True(body.RootElement.GetProperty("monitoring").GetBoolean());
+        Assert.True(body.RootElement.GetProperty("backups").GetBoolean());
+        Assert.Equal(
+            "0a1b2c3d-0000-4000-8000-00000000abcd",
+            body.RootElement.GetProperty("vpc_uuid").GetString());
+    }
+
+    /// <summary>
+    /// A choice of the product that cannot be understood refuses the create and sends nothing.
+    /// </summary>
+    /// <param name="key">The name of the choice.</param>
+    /// <param name="value">The value that cannot be read.</param>
+    [Theory]
+    [InlineData("ipv6", "maybe")]
+    [InlineData("monitoring", "1")]
+    [InlineData("backups", "yes")]
+    [InlineData("vpcUuid", "not-a-uuid")]
+    public async Task Create_UnusableProductOption_IsRefusedWithoutARequest(string key, string value)
+    {
+        var context = ProviderHarness.Create() with
+        {
+            ProductOptions = new Dictionary<string, string> { [key] = value },
+        };
+
+        var result = await Harness.Provider.CreateServerAsync(context, CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.Other, result.Reason);
+        Assert.Empty(Harness.Cloud.Requests);
+    }
 }

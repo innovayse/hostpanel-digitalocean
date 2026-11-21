@@ -90,4 +90,14 @@ internal sealed class FakeDroplet
     /// Gets or sets the public traffic the size includes, in terabytes.
     /// </summary>
     public double TransferTerabytes { get; set; } = 2.0;
+
+    /// <summary>
+    /// Gets or sets the images in the list of the snapshots of the droplet.
+    /// </summary>
+    public List<FakeSnapshot> Snapshots { get; set; } = [];
+
+    /// <summary>
+    /// Gets or sets the id of the snapshot the last rebuild replaced the disk by, or <see langword="null"/> for none.
+    /// </summary>
+    public long? RebuiltFrom { get; set; }
 }

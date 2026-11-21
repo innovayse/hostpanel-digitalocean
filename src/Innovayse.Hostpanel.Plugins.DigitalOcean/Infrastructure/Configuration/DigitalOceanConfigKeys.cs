@@ -1,3 +1,5 @@
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
+
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 
 /// <summary>
@@ -13,25 +15,25 @@ internal static class DigitalOceanConfigKeys
     /// <summary>
     /// Whether new droplets get an IPv6 address; on when not set.
     /// </summary>
-    public const string Ipv6 = "ipv6";
+    public const string Ipv6 = DigitalOceanOptionNames.Ipv6;
 
     /// <summary>
     /// Whether new droplets get the monitoring agent, which the usage figures need; on when not set.
     /// </summary>
-    public const string Monitoring = "monitoring";
+    public const string Monitoring = DigitalOceanOptionNames.Monitoring;
 
     /// <summary>
     /// Whether new droplets get automatic backups, which DigitalOcean bills extra; off when not set.
     /// </summary>
-    public const string Backups = "backups";
+    public const string Backups = DigitalOceanOptionNames.Backups;
 
     /// <summary>
     /// The id of the private network (VPC) new droplets join; the default network of the region when not set.
     /// </summary>
-    public const string VpcUuid = "vpcUuid";
+    public const string VpcUuid = DigitalOceanOptionNames.VpcUuid;
 
     /// <summary>
     /// Whether a plan change grows the disk to the size of the new plan, which cannot be undone; on when not set.
     /// </summary>
-    public const string ResizeDisk = "resizeDisk";
+    public const string ResizeDisk = DigitalOceanOptionNames.ResizeDisk;
 }

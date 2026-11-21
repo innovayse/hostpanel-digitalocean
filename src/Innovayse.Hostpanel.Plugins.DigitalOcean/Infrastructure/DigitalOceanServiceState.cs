@@ -1,5 +1,7 @@
 using Hostpanel.Sdk.Plugins.Store;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Application.Interfaces;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
 
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure;
@@ -48,10 +50,51 @@ internal sealed class DigitalOceanServiceState : IDigitalOceanServiceState
     }
 
     /// <inheritdoc/>
+    public async Task<bool> HasFirewallAsync(int serviceId, CancellationToken ct)
+    {
+        return await _store.GetAsync(DigitalOceanStoreKeys.Firewall(serviceId), ct) is not null;
+    }
+
+    /// <inheritdoc/>
+    public Task SetFirewallAsync(int serviceId, bool exists, CancellationToken ct)
+    {
+        return MarkAsync(DigitalOceanStoreKeys.Firewall(serviceId), exists, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<DigitalOceanPendingAction?> GetPendingAsync(
+        int serviceId,
+        DigitalOceanPendingKind kind,
+        CancellationToken ct)
+    {
+        var text = await _store.GetAsync(DigitalOceanStoreKeys.Pending(serviceId, kind), ct);
+        return DigitalOceanPendingAction.TryParse(text, out var action) ? action : null;
+    }
+
+    /// <inheritdoc/>
+    public Task SetPendingAsync(
+        int serviceId,
+        DigitalOceanPendingKind kind,
+        DigitalOceanPendingAction action,
+        CancellationToken ct)
+    {
+        return _store.SetAsync(DigitalOceanStoreKeys.Pending(serviceId, kind), action.ToStoreValue(), ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task ClearPendingAsync(int serviceId, DigitalOceanPendingKind kind, CancellationToken ct)
+    {
+        await _store.RemoveAsync(DigitalOceanStoreKeys.Pending(serviceId, kind), ct);
+    }
+
+    /// <inheritdoc/>
     public async Task ClearAsync(int serviceId, CancellationToken ct)
     {
         await _store.RemoveAsync(DigitalOceanStoreKeys.Suspended(serviceId), ct);
         await _store.RemoveAsync(DigitalOceanStoreKeys.WasRunning(serviceId), ct);
+        await _store.RemoveAsync(DigitalOceanStoreKeys.Firewall(serviceId), ct);
+        await ClearPendingAsync(serviceId, DigitalOceanPendingKind.Snapshot, ct);
+        await ClearPendingAsync(serviceId, DigitalOceanPendingKind.Restore, ct);
     }
 
     /// <summary>

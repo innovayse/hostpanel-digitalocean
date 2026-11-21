@@ -15,12 +15,14 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Application;
 
 /// <summary>
 /// DigitalOcean as a Hostpanel virtual server plugin (<see cref="IVirtualServerPlugin"/>, with the server listing of
-/// <see cref="IVirtualServerListPlugin"/>). One instance serves every DigitalOcean account: each call carries its
-/// server record, whose API token is the account token, and the plugin keeps no state in memory between calls; what it
-/// must remember about a service (suspended, powered off by a plan change) is in its own store. The provisioning
-/// reference of a virtual server is its droplet id. A create is keyed on the droplet name the host chose and stored
-/// before the first call, together with a tag that names the service, so a repeated create finds the droplet and
-/// answers <see cref="PanelOperationOutcome.AlreadyApplied"/>.
+/// <see cref="IVirtualServerListPlugin"/>, the snapshots of <see cref="IVirtualServerSnapshotPlugin"/> and the firewall
+/// rules of <see cref="IVirtualServerFirewallPlugin"/>). One instance serves every DigitalOcean account: each call
+/// carries its server record, whose API token is the account token, and the plugin keeps no state in memory between
+/// calls; what it must remember about a service (suspended, powered off by a plan change, a snapshot or a restore in
+/// progress, a firewall of its own) is in its own store. The provisioning reference of a virtual server is its droplet
+/// id. A create is keyed on the droplet name the host chose and stored before the first call, together with a tag
+/// that names the service, so a repeated create finds the droplet and answers
+/// <see cref="PanelOperationOutcome.AlreadyApplied"/>.
 /// </summary>
 /// <remarks>
 /// DigitalOcean bills a droplet by the hour until it is deleted, so a terminate deletes the droplet for good. Every
@@ -32,7 +34,8 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Application;
 /// nobody can read back. A rebuild and a root password reset answer <c>NotSupported</c> for a droplet that exists and
 /// change nothing, so the host never believes a password was set that was not.
 /// </remarks>
-public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase, IVirtualServerListPlugin
+public sealed class DigitalOceanProvisioningProvider
+    : ProvisioningProviderBase, IVirtualServerListPlugin, IVirtualServerSnapshotPlugin, IVirtualServerFirewallPlugin
 {
     /// <summary>
     /// The plugin id as declared in plugin.json.
@@ -63,6 +66,16 @@ public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase,
     /// Usage, catalogues, listing and connection test.
     /// </summary>
     private readonly DigitalOceanReadOperations _reads;
+
+    /// <summary>
+    /// Snapshots: list, take, return to and delete.
+    /// </summary>
+    private readonly DigitalOceanSnapshotOperations _snapshots;
+
+    /// <summary>
+    /// The firewall rules of a droplet.
+    /// </summary>
+    private readonly DigitalOceanFirewallOperations _firewalls;
 
     /// <summary>
     /// Initializes the provider; called by the plugin activator through its one public constructor.
@@ -104,8 +117,10 @@ public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase,
         _time = time;
         var state = new DigitalOceanServiceState(store);
         _power = new DigitalOceanPowerOperations(logger, state);
-        _lifecycle = new DigitalOceanLifecycleOperations(logger, state);
+        _firewalls = new DigitalOceanFirewallOperations(logger, state);
+        _lifecycle = new DigitalOceanLifecycleOperations(logger, state, _firewalls);
         _reads = new DigitalOceanReadOperations(time, state);
+        _snapshots = new DigitalOceanSnapshotOperations(time, state);
     }
 
     /// <inheritdoc/>
@@ -116,7 +131,7 @@ public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase,
         return OnAccountAsync(
             context.Server,
             Denied<VirtualServerInstance>(),
-            api => _lifecycle.CreateAsync(api, context, ReadSettings(), ct));
+            api => _lifecycle.CreateAsync(api, context, ReadSettings()?.WithOptions(context.ProductOptions), ct));
     }
 
     /// <inheritdoc/>
@@ -175,7 +190,7 @@ public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase,
         return OnAccountAsync(
             context.Server,
             DeniedAction(),
-            api => _lifecycle.ChangePlanAsync(api, context, ReadSettings(), ct));
+            api => _lifecycle.ChangePlanAsync(api, context, ReadSettings()?.WithOptions(context.ProductOptions), ct));
     }
 
     /// <inheritdoc/>
@@ -248,6 +263,58 @@ public sealed class DigitalOceanProvisioningProvider : ProvisioningProviderBase,
             context.Server,
             PanelAccountListResult.Refused(PanelRefusalReason.AccessDenied),
             api => _reads.ListServersAsync(api, context.Cursor, ct));
+    }
+
+    /// <inheritdoc/>
+    public Task<ValueResult<IReadOnlyList<VirtualServerRestorePoint>, PanelRefusalReason>> ListSnapshotsAsync(
+        PanelAccountContext context,
+        CancellationToken ct)
+    {
+        return OnAccountAsync(
+            context.Server,
+            Denied<IReadOnlyList<VirtualServerRestorePoint>>(),
+            api => _snapshots.ListAsync(api, context.Service, ct));
+    }
+
+    /// <inheritdoc/>
+    public Task<PanelActionResult> CreateSnapshotAsync(
+        VirtualServerRestorePointCreateContext context,
+        CancellationToken ct)
+    {
+        return OnAccountAsync(context.Server, DeniedAction(), api => _snapshots.CreateAsync(api, context, ct));
+    }
+
+    /// <inheritdoc/>
+    public Task<PanelActionResult> RestoreSnapshotAsync(
+        VirtualServerRestorePointContext context,
+        CancellationToken ct)
+    {
+        return OnAccountAsync(context.Server, DeniedAction(), api => _snapshots.RestoreAsync(api, context, ct));
+    }
+
+    /// <inheritdoc/>
+    public Task<PanelActionResult> DeleteSnapshotAsync(
+        VirtualServerRestorePointContext context,
+        CancellationToken ct)
+    {
+        return OnAccountAsync(context.Server, DeniedAction(), api => _snapshots.DeleteAsync(api, context, ct));
+    }
+
+    /// <inheritdoc/>
+    public Task<ValueResult<IReadOnlyList<VirtualServerFirewallRule>, PanelRefusalReason>> GetFirewallRulesAsync(
+        PanelAccountContext context,
+        CancellationToken ct)
+    {
+        return OnAccountAsync(
+            context.Server,
+            Denied<IReadOnlyList<VirtualServerFirewallRule>>(),
+            api => _firewalls.GetAsync(api, context.Service, ct));
+    }
+
+    /// <inheritdoc/>
+    public Task<PanelActionResult> SetFirewallRulesAsync(VirtualServerFirewallContext context, CancellationToken ct)
+    {
+        return OnAccountAsync(context.Server, DeniedAction(), api => _firewalls.SetAsync(api, context, ct));
     }
 
     /// <summary>

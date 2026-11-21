@@ -29,6 +29,16 @@ internal static class DigitalOceanPaths
     public const string Images = "images";
 
     /// <summary>
+    /// The collection of snapshots.
+    /// </summary>
+    public const string Snapshots = "snapshots";
+
+    /// <summary>
+    /// The collection of cloud firewalls.
+    /// </summary>
+    public const string Firewalls = "firewalls";
+
+    /// <summary>
     /// The path of the processor time counters of a droplet, as the monitoring agent reports them.
     /// </summary>
     public const string CpuMetrics = "monitoring/metrics/droplet/cpu";
@@ -86,5 +96,35 @@ internal static class DigitalOceanPaths
     public static string Image(string slug)
     {
         return $"{Images}/{slug}";
+    }
+
+    /// <summary>
+    /// Builds the path of the snapshots of one droplet.
+    /// </summary>
+    /// <param name="id">The platform's id of the droplet.</param>
+    /// <returns>The path.</returns>
+    public static string DropletSnapshots(long id)
+    {
+        return $"{Droplet(id)}/{Snapshots}";
+    }
+
+    /// <summary>
+    /// Builds the path of one snapshot.
+    /// </summary>
+    /// <param name="id">The platform's id of the snapshot.</param>
+    /// <returns>The path.</returns>
+    public static string Snapshot(long id)
+    {
+        return $"{Snapshots}/{id.ToString(CultureInfo.InvariantCulture)}";
+    }
+
+    /// <summary>
+    /// Builds the path of one firewall.
+    /// </summary>
+    /// <param name="id">The platform's id of the firewall, a UUID that the plugin has read as one.</param>
+    /// <returns>The path.</returns>
+    public static string Firewall(string id)
+    {
+        return $"{Firewalls}/{id}";
     }
 }

@@ -54,8 +54,9 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The manifest promises the virtual server and the listing capabilities, and lists a well formed server module, as
-    /// the host requires.
+    /// The manifest promises the capabilities the provider implements, and none it does not (no backups and no console:
+    /// DigitalOcean backups are switched on or off as a whole, not taken or deleted one by one, and its API has no
+    /// console address), and lists a well formed server module, as the host requires.
     /// </summary>
     [Fact]
     public void Manifest_DeclaresTheVirtualServerCapabilitiesAndAServerModule()
@@ -63,8 +64,15 @@ public sealed class PluginManifestTests
         var manifest = Load();
 
         Assert.Equal(
-            [PluginCapabilities.VirtualServer, PluginCapabilities.VirtualServerList],
+            [
+                PluginCapabilities.VirtualServer,
+                PluginCapabilities.VirtualServerList,
+                PluginCapabilities.VirtualServerSnapshots,
+                PluginCapabilities.VirtualServerFirewall,
+            ],
             manifest.Capabilities.ToArray());
+        Assert.DoesNotContain(PluginCapabilities.VirtualServerBackups, manifest.Capabilities);
+        Assert.DoesNotContain(PluginCapabilities.VirtualServerConsole, manifest.Capabilities);
         Assert.Equal(["digitalocean"], manifest.ServerModules.ToArray());
         Assert.Empty(PluginServerModules.Validate(manifest.ServerModules));
     }
@@ -81,6 +89,9 @@ public sealed class PluginManifestTests
         Assert.Equal(typeof(DigitalOceanProvisioningProvider), type);
         Assert.True(typeof(IVirtualServerPlugin).IsAssignableFrom(type));
         Assert.True(typeof(IVirtualServerListPlugin).IsAssignableFrom(type));
+        Assert.True(typeof(IVirtualServerSnapshotPlugin).IsAssignableFrom(type));
+        Assert.True(typeof(IVirtualServerFirewallPlugin).IsAssignableFrom(type));
+        Assert.False(typeof(IVirtualServerBackupPlugin).IsAssignableFrom(type));
         Assert.True(typeof(IProvisioningPlugin).IsAssignableFrom(type));
         Assert.False(typeof(IProvisioningPanelPlugin).IsAssignableFrom(type));
     }
@@ -148,6 +159,16 @@ public sealed class PluginManifestTests
             Assert.Equal(PluginSettingType.Boolean, settings[key].Type);
             Assert.Equal(expected.ToString().ToLowerInvariant(), settings[key].Default);
         }
+    }
+
+    /// <summary>
+    /// The plugin uses members of the SDK that only a host from 0.8.0 fills (the product options, the pending outcome),
+    /// so the manifest does not offer it to an older host.
+    /// </summary>
+    [Fact]
+    public void Manifest_RequiresAHostThatFillsTheSdkAdditions()
+    {
+        Assert.True(Version.Parse(Load().MinHostVersion ?? "0.0.0") >= new Version(0, 8, 0));
     }
 
     /// <summary>

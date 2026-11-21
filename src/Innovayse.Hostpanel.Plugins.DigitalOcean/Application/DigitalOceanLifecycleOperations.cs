@@ -33,14 +33,24 @@ internal sealed class DigitalOceanLifecycleOperations
     private readonly IDigitalOceanServiceState _state;
 
     /// <summary>
+    /// Deletes the firewall of a service once its droplet is gone.
+    /// </summary>
+    private readonly DigitalOceanFirewallOperations _firewalls;
+
+    /// <summary>
     /// Initializes the operations.
     /// </summary>
     /// <param name="logger">Structured logger.</param>
     /// <param name="state">Where the state of a service is kept.</param>
-    public DigitalOceanLifecycleOperations(ILogger logger, IDigitalOceanServiceState state)
+    /// <param name="firewalls">Deletes the firewall of a service once its droplet is gone.</param>
+    public DigitalOceanLifecycleOperations(
+        ILogger logger,
+        IDigitalOceanServiceState state,
+        DigitalOceanFirewallOperations firewalls)
     {
         _logger = logger;
         _state = state;
+        _firewalls = firewalls;
     }
 
     /// <summary>
@@ -49,7 +59,8 @@ internal sealed class DigitalOceanLifecycleOperations
     /// <param name="api">The client of the account.</param>
     /// <param name="context">The create.</param>
     /// <param name="settings">
-    /// The settings of the plugin, or <see langword="null"/> when a setting cannot be understood.
+    /// The settings of the plugin with the choices of the product laid over them, or <see langword="null"/> when a
+    /// setting or a choice cannot be understood.
     /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
@@ -189,7 +200,8 @@ internal sealed class DigitalOceanLifecycleOperations
     /// <param name="api">The client of the account.</param>
     /// <param name="context">The droplet and the plan.</param>
     /// <param name="settings">
-    /// The settings of the plugin, or <see langword="null"/> when a setting cannot be understood.
+    /// The settings of the plugin with the choices of the product laid over them, or <see langword="null"/> when a
+    /// setting or a choice cannot be understood.
     /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
@@ -449,7 +461,8 @@ internal sealed class DigitalOceanLifecycleOperations
     }
 
     /// <summary>
-    /// Deletes a droplet and clears the marks of its service. One the platform says is not there is already gone.
+    /// Deletes a droplet, then the firewall the plugin made for its service, and clears the marks of the service. One
+    /// the platform says is not there is already gone.
     /// </summary>
     /// <param name="api">The client of the account.</param>
     /// <param name="service">The service, for the log line.</param>
@@ -468,6 +481,7 @@ internal sealed class DigitalOceanLifecycleOperations
         var result = await api.DeleteDropletAsync(id, ct);
         if (result.Failure == DigitalOceanFailure.NotFound)
         {
+            await _firewalls.ReleaseAsync(api, service.ServiceId, ct);
             await _state.ClearAsync(service.ServiceId, ct);
             return PanelActionResult.AlreadyDone();
         }
@@ -477,6 +491,7 @@ internal sealed class DigitalOceanLifecycleOperations
             return PanelActionResult.Refused(DigitalOceanErrors.ToRefusal(failure));
         }
 
+        await _firewalls.ReleaseAsync(api, service.ServiceId, ct);
         await _state.ClearAsync(service.ServiceId, ct);
         _logger.LogInformation("DigitalOcean droplet of service {ServiceId} deleted.", service.ServiceId);
         return PanelActionResult.Done();

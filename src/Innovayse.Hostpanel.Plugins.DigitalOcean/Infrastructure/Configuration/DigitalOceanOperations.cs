@@ -90,4 +90,49 @@ internal static class DigitalOceanOperations
     /// Reads an action while waiting for it.
     /// </summary>
     public const string GetAction = "get action";
+
+    /// <summary>
+    /// Reads the recent actions of a droplet.
+    /// </summary>
+    public const string ListActions = "list actions";
+
+    /// <summary>
+    /// Reads the snapshots of a droplet.
+    /// </summary>
+    public const string ListSnapshots = "list snapshots";
+
+    /// <summary>
+    /// Takes a snapshot of a droplet.
+    /// </summary>
+    public const string CreateSnapshot = "create snapshot";
+
+    /// <summary>
+    /// Deletes a snapshot.
+    /// </summary>
+    public const string DeleteSnapshot = "delete snapshot";
+
+    /// <summary>
+    /// Rebuilds a droplet from an image, which is how it returns to a snapshot.
+    /// </summary>
+    public const string Rebuild = "rebuild";
+
+    /// <summary>
+    /// Reads the cloud firewalls.
+    /// </summary>
+    public const string ListFirewalls = "list firewalls";
+
+    /// <summary>
+    /// Creates a cloud firewall.
+    /// </summary>
+    public const string CreateFirewall = "create firewall";
+
+    /// <summary>
+    /// Replaces the rules of a cloud firewall.
+    /// </summary>
+    public const string ReplaceFirewall = "replace firewall";
+
+    /// <summary>
+    /// Deletes a cloud firewall.
+    /// </summary>
+    public const string DeleteFirewall = "delete firewall";
 }

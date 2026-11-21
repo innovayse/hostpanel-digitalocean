@@ -31,6 +31,16 @@ internal static class DigitalOceanActionTypes
     public const string Resize = "resize";
 
     /// <summary>
+    /// The action that takes a snapshot of a droplet.
+    /// </summary>
+    public const string Snapshot = "snapshot";
+
+    /// <summary>
+    /// The action that replaces the disk of a droplet by an image, which is how it returns to a snapshot.
+    /// </summary>
+    public const string Rebuild = "rebuild";
+
+    /// <summary>
     /// The <c>rel</c> word of the link that names the action of a create.
     /// </summary>
     public const string CreateRelation = "create";

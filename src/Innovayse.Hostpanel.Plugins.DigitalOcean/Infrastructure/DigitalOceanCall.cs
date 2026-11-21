@@ -76,6 +76,19 @@ internal sealed record DigitalOceanCall(
     }
 
     /// <summary>
+    /// Describes a call that replaces something the plugin pre-checked, such as the rules of a firewall. An answer that
+    /// says the input cannot be processed is final for it.
+    /// </summary>
+    /// <param name="operation">The label of the call.</param>
+    /// <param name="path">The path below the version segment.</param>
+    /// <param name="body">The JSON body.</param>
+    /// <returns>The call.</returns>
+    public static DigitalOceanCall Replace(string operation, string path, object body)
+    {
+        return new DigitalOceanCall(HttpMethod.Put, operation, path, [], body, true);
+    }
+
+    /// <summary>
     /// Describes a call that deletes something.
     /// </summary>
     /// <param name="operation">The label of the call.</param>

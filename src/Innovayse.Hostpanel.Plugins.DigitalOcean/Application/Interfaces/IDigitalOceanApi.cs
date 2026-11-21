@@ -1,5 +1,6 @@
 using Hostpanel.Sdk.Plugins.VirtualServers;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain;
+using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Application.Interfaces;
 
@@ -8,7 +9,8 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Application.Interfaces;
 /// a <see cref="DigitalOceanResult"/>; an answer that leaves the outcome unknown (a rate limit, a server error, an
 /// answer that is too large or too slow, an action that fails or does not finish in time) is thrown as a
 /// <see cref="Domain.Exceptions.DigitalOceanApiException"/>, as is an unreachable platform. A method that starts an
-/// action returns only after the action ended.
+/// action returns only after the action ended, except the calls that start a snapshot or a rebuild, which return the
+/// action at once because they take minutes.
 /// </summary>
 internal interface IDigitalOceanApi
 {
@@ -150,4 +152,118 @@ internal interface IDigitalOceanApi
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The readings; a figure the platform did not report is <see langword="null"/>.</returns>
     Task<DigitalOceanResult<DigitalOceanReadings>> ReadReadingsAsync(long id, CancellationToken ct);
+
+    /// <summary>
+    /// Lists the snapshots of a droplet, every one once. The automatic backups of the droplet are not snapshots and
+    /// are left out.
+    /// </summary>
+    /// <param name="id">The platform's id of the droplet.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The snapshots, or <c>NotFound</c> when the account holds no such droplet.</returns>
+    Task<DigitalOceanResult<IReadOnlyList<DigitalOceanSnapshot>>> ListSnapshotsAsync(long id, CancellationToken ct);
+
+    /// <summary>
+    /// Starts a snapshot of a droplet and returns at once, without waiting for it: a snapshot takes minutes.
+    /// </summary>
+    /// <param name="id">The platform's id of the droplet.</param>
+    /// <param name="name">The name of the snapshot.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The action that makes the snapshot, or the refusal.</returns>
+    Task<DigitalOceanResult<DigitalOceanStartedAction>> StartSnapshotAsync(
+        long id,
+        string name,
+        CancellationToken ct);
+
+    /// <summary>
+    /// Starts the replacement of the disk of a droplet by a snapshot and returns at once, without waiting for it.
+    /// </summary>
+    /// <param name="id">The platform's id of the droplet.</param>
+    /// <param name="snapshotId">The platform's id of the snapshot.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The action that rebuilds the droplet, or the refusal.</returns>
+    Task<DigitalOceanResult<DigitalOceanStartedAction>> StartRebuildAsync(
+        long id,
+        long snapshotId,
+        CancellationToken ct);
+
+    /// <summary>
+    /// Lists the rebuilds among the recent actions of a droplet, which is how a rebuild whose answer was lost is found.
+    /// The platform does not say which image a rebuild is for, so every rebuild of the droplet counts.
+    /// </summary>
+    /// <param name="id">The platform's id of the droplet.</param>
+    /// <param name="since">The moment from which a rebuild counts.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>
+    /// The rebuilds that started at or after the moment, the newest first, or <c>NotFound</c> when the account holds
+    /// no such droplet.
+    /// </returns>
+    Task<DigitalOceanResult<IReadOnlyList<DigitalOceanStartedAction>>> ListRebuildsAsync(
+        long id,
+        DateTimeOffset since,
+        CancellationToken ct);
+
+    /// <summary>
+    /// Deletes a snapshot.
+    /// </summary>
+    /// <param name="snapshotId">The platform's id of the snapshot.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Success, or the refusal; <c>NotFound</c> when the account holds no such snapshot.</returns>
+    Task<DigitalOceanResult> DeleteSnapshotAsync(long snapshotId, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the state of an action once.
+    /// </summary>
+    /// <param name="actionId">The platform's id of the action.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>
+    /// The state of the action, which may be errored or unknown: what that means is the caller's to decide. An action
+    /// that cannot be read is thrown.
+    /// </returns>
+    Task<DigitalOceanActionState> GetActionStateAsync(long actionId, CancellationToken ct);
+
+    /// <summary>
+    /// Lists the cloud firewalls that bear a name, every one once. The account's other firewalls are never read.
+    /// </summary>
+    /// <param name="name">The name the firewalls must bear.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The firewalls with that name; empty when there is none.</returns>
+    Task<DigitalOceanResult<IReadOnlyList<DigitalOceanFirewall>>> FindFirewallsAsync(string name, CancellationToken ct);
+
+    /// <summary>
+    /// Creates a cloud firewall that holds the rules and is applied to one droplet.
+    /// </summary>
+    /// <param name="name">The name of the firewall.</param>
+    /// <param name="dropletId">The platform's id of the droplet.</param>
+    /// <param name="rules">The rules, which hold at least one rule.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Success, or the refusal.</returns>
+    Task<DigitalOceanResult> CreateFirewallAsync(
+        string name,
+        long dropletId,
+        DigitalOceanFirewallRuleSet rules,
+        CancellationToken ct);
+
+    /// <summary>
+    /// Replaces the whole description of a cloud firewall: its rules and the one droplet it is applied to.
+    /// </summary>
+    /// <param name="id">The platform's id of the firewall.</param>
+    /// <param name="name">The name of the firewall.</param>
+    /// <param name="dropletId">The platform's id of the droplet.</param>
+    /// <param name="rules">The rules, which hold at least one rule.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Success, or the refusal; <c>NotFound</c> when the account holds no such firewall.</returns>
+    Task<DigitalOceanResult> ReplaceFirewallAsync(
+        string id,
+        string name,
+        long dropletId,
+        DigitalOceanFirewallRuleSet rules,
+        CancellationToken ct);
+
+    /// <summary>
+    /// Deletes a cloud firewall.
+    /// </summary>
+    /// <param name="id">The platform's id of the firewall.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Success, or the refusal; <c>NotFound</c> when the account holds no such firewall.</returns>
+    Task<DigitalOceanResult> DeleteFirewallAsync(string id, CancellationToken ct);
 }

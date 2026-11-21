@@ -81,4 +81,86 @@ public sealed class DigitalOceanSettingsTests
     {
         Assert.Null(DigitalOceanSettings.Read("fra1", ipv6, monitoring, backups, vpcUuid, resizeDisk));
     }
+
+    /// <summary>
+    /// A product that makes no choice leaves the settings as they are.
+    /// </summary>
+    [Fact]
+    public void WithOptions_NoOptions_KeepsTheSettings()
+    {
+        var settings = DigitalOceanSettings.Read("fra1", "false", null, "true", null, "false");
+
+        Assert.NotNull(settings);
+        Assert.Equal(settings, settings.WithOptions(null));
+        Assert.Equal(settings, settings.WithOptions(new Dictionary<string, string>()));
+    }
+
+    /// <summary>
+    /// A choice of the product wins over the setting of the same name, and the other settings stay.
+    /// </summary>
+    [Fact]
+    public void WithOptions_OptionsSet_WinOverTheSettings()
+    {
+        var settings = DigitalOceanSettings.Read("fra1", "true", "true", "false", null, "true");
+        var options = new Dictionary<string, string>
+        {
+            [DigitalOceanOptionNames.Ipv6] = "false",
+            [DigitalOceanOptionNames.Backups] = "true",
+            [DigitalOceanOptionNames.VpcUuid] = "0A1B2C3D-0000-4000-8000-00000000ABCD",
+            [DigitalOceanOptionNames.ResizeDisk] = "false",
+        };
+
+        var merged = settings?.WithOptions(options);
+
+        Assert.NotNull(merged);
+        Assert.Equal("fra1", merged.Region);
+        Assert.False(merged.Droplet.Ipv6);
+        Assert.True(merged.Droplet.Monitoring);
+        Assert.True(merged.Droplet.Backups);
+        Assert.Equal("0a1b2c3d-0000-4000-8000-00000000abcd", merged.Droplet.VpcUuid);
+        Assert.False(merged.ResizeDisk);
+    }
+
+    /// <summary>
+    /// An empty choice, and a name the plugin does not know, leave the setting in place.
+    /// </summary>
+    [Fact]
+    public void WithOptions_EmptyOrUnknownOption_KeepsTheSetting()
+    {
+        var settings = DigitalOceanSettings.Read(
+            "fra1",
+            "false",
+            null,
+            null,
+            "0a1b2c3d-0000-4000-8000-00000000abcd",
+            null);
+        var options = new Dictionary<string, string>
+        {
+            [DigitalOceanOptionNames.Ipv6] = " ",
+            [DigitalOceanOptionNames.VpcUuid] = string.Empty,
+            ["unknown"] = "x",
+        };
+
+        var merged = settings?.WithOptions(options);
+
+        Assert.Equal(settings, merged);
+    }
+
+    /// <summary>
+    /// A choice that is not a flag or not a UUID makes the whole configuration unusable.
+    /// </summary>
+    /// <param name="name">The name of the choice.</param>
+    /// <param name="value">The value that cannot be read.</param>
+    [Theory]
+    [InlineData("ipv6", "maybe")]
+    [InlineData("monitoring", "1")]
+    [InlineData("backups", "yes")]
+    [InlineData("vpcUuid", "not-a-uuid")]
+    [InlineData("resizeDisk", "no")]
+    public void WithOptions_UnusableOption_IsNull(string name, string value)
+    {
+        var settings = DigitalOceanSettings.Read("fra1", null, null, null, null, null);
+
+        Assert.Null(settings?.WithOptions(new Dictionary<string, string> { [name] = value }));
+    }
 }

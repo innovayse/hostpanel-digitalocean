@@ -38,7 +38,7 @@ internal sealed record DigitalOceanSettings(string? Region, DigitalOceanDropletO
             || !TryFlag(monitoring, true, out var monitoringOn)
             || !TryFlag(backups, false, out var backupsOn)
             || !TryFlag(resizeDisk, true, out var resizeOn)
-            || !TryVpc(vpcUuid, out var vpc))
+            || !TryVpc(vpcUuid, null, out var vpc))
         {
             return null;
         }
@@ -47,6 +47,49 @@ internal sealed record DigitalOceanSettings(string? Region, DigitalOceanDropletO
             string.IsNullOrWhiteSpace(region) ? null : region.Trim(),
             new DigitalOceanDropletOptions(ipv6On, monitoringOn, backupsOn, vpc),
             resizeOn);
+    }
+
+    /// <summary>
+    /// Lays the per product choices of the host over these settings. A choice the product makes wins over the plugin
+    /// wide setting of the same name, and a choice it leaves out, or leaves empty, keeps the setting. The same rules
+    /// decide whether a value is usable as for a setting, so a flag or a network id is validated in one place.
+    /// </summary>
+    /// <param name="options">
+    /// The choices the host stores next to the plan, by <see cref="DigitalOceanOptionNames"/>, or
+    /// <see langword="null"/> when the product has none. A name the plugin does not know is ignored.
+    /// </param>
+    /// <returns>
+    /// The settings with the choices applied, or <see langword="null"/> when a choice is a flag that is neither
+    /// <c>true</c> nor <c>false</c> or a network id that is not a UUID, so a half understood choice never reaches the
+    /// platform.
+    /// </returns>
+    public DigitalOceanSettings? WithOptions(IReadOnlyDictionary<string, string>? options)
+    {
+        if (options is null)
+        {
+            return this;
+        }
+
+        var current = Droplet;
+        options.TryGetValue(DigitalOceanOptionNames.Ipv6, out var ipv6);
+        options.TryGetValue(DigitalOceanOptionNames.Monitoring, out var monitoring);
+        options.TryGetValue(DigitalOceanOptionNames.Backups, out var backups);
+        options.TryGetValue(DigitalOceanOptionNames.VpcUuid, out var vpcUuid);
+        options.TryGetValue(DigitalOceanOptionNames.ResizeDisk, out var resizeDisk);
+        if (!TryFlag(ipv6, current.Ipv6, out var ipv6On)
+            || !TryFlag(monitoring, current.Monitoring, out var monitoringOn)
+            || !TryFlag(backups, current.Backups, out var backupsOn)
+            || !TryFlag(resizeDisk, ResizeDisk, out var resizeOn)
+            || !TryVpc(vpcUuid, current.VpcUuid, out var vpc))
+        {
+            return null;
+        }
+
+        return this with
+        {
+            Droplet = new DigitalOceanDropletOptions(ipv6On, monitoringOn, backupsOn, vpc),
+            ResizeDisk = resizeOn,
+        };
     }
 
     /// <summary>
@@ -71,11 +114,12 @@ internal sealed record DigitalOceanSettings(string? Region, DigitalOceanDropletO
     /// Reads the private network id.
     /// </summary>
     /// <param name="text">The stored text.</param>
-    /// <param name="vpc">The id in its canonical lower case form, or <see langword="null"/> for none.</param>
+    /// <param name="fallback">The id of a network that is not set, or <see langword="null"/> for none.</param>
+    /// <param name="vpc">The id in its canonical lower case form, or the fallback when the text is empty.</param>
     /// <returns><see langword="true"/> when the text is empty or is a UUID.</returns>
-    private static bool TryVpc(string? text, out string? vpc)
+    private static bool TryVpc(string? text, string? fallback, out string? vpc)
     {
-        vpc = null;
+        vpc = fallback;
         if (string.IsNullOrWhiteSpace(text))
         {
             return true;

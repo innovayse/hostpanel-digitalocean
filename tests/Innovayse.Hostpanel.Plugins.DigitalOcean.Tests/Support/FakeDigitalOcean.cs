@@ -66,9 +66,43 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
     private long _nextActionId = 7000;
 
     /// <summary>
+    /// The id the next snapshot gets.
+    /// </summary>
+    private long _nextSnapshotId = 5000;
+
+    /// <summary>
+    /// The snapshot actions by id: the droplet and the name of the snapshot that appears when the action completes.
+    /// </summary>
+    private readonly Dictionary<long, (FakeDroplet Droplet, string Name)> _snapshotActions = [];
+
+    /// <summary>
+    /// The actions posted to a droplet, in order: the id, the droplet, the type word and the moment they started.
+    /// </summary>
+    private readonly List<(long Id, long DropletId, string Type, DateTimeOffset StartedAt)> _posted = [];
+
+    /// <summary>
+    /// The clock that dates the actions.
+    /// </summary>
+    private readonly TimeProvider _clock;
+
+    /// <summary>
+    /// Initializes the fake with an empty account.
+    /// </summary>
+    /// <param name="clock">The clock that dates the actions.</param>
+    public FakeDigitalOcean(TimeProvider clock)
+    {
+        _clock = clock;
+    }
+
+    /// <summary>
     /// Gets the droplets by id.
     /// </summary>
     public Dictionary<long, FakeDroplet> Droplets { get; } = [];
+
+    /// <summary>
+    /// Gets the cloud firewalls by id.
+    /// </summary>
+    public Dictionary<string, FakeFirewall> Firewalls { get; } = [];
 
     /// <summary>
     /// Gets every request, in order.
@@ -96,6 +130,12 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
     /// the way a hung endpoint behaves. <see langword="null"/> stalls none.
     /// </summary>
     public Func<RecordedRequest, bool>? Stalls { get; set; }
+
+    /// <summary>
+    /// Gets or sets a function that tells which requests the fake carries out and then fails to answer, as a
+    /// connection that breaks after the platform accepted the change does. <see langword="null"/> loses none.
+    /// </summary>
+    public Func<RecordedRequest, bool>? LosesAnswerTo { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether a shutdown action ends in an error and leaves the droplet running.
@@ -294,7 +334,13 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
             return Error(HttpStatusCode.Unauthorized, "unauthorized");
         }
 
-        return Route(recorded);
+        var answer = Route(recorded);
+        if (LosesAnswerTo?.Invoke(recorded) == true)
+        {
+            throw new HttpRequestException("The connection broke before the answer arrived.");
+        }
+
+        return answer;
     }
 
     /// <summary>
@@ -470,6 +516,13 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
             ("GET", ["droplets", var id]) => WithDroplet(id, ReadDroplet),
             ("DELETE", ["droplets", var id]) => WithDroplet(id, DeleteDroplet),
             ("POST", ["droplets", var id, "actions"]) => WithDroplet(id, droplet => RunAction(droplet, request)),
+            ("GET", ["droplets", var id, "actions"]) => WithDroplet(id, droplet => ListActions(droplet, request)),
+            ("GET", ["droplets", var id, "snapshots"]) => WithDroplet(id, droplet => ListSnapshots(droplet, request)),
+            ("DELETE", ["snapshots", var id]) => DeleteSnapshot(id),
+            ("GET", ["firewalls"]) => ListFirewalls(request),
+            ("POST", ["firewalls"]) => SaveFirewall(null, request),
+            ("PUT", ["firewalls", var id]) => SaveFirewall(id, request),
+            ("DELETE", ["firewalls", var id]) => DeleteFirewall(id),
             ("GET", ["actions", var id]) => ReadAction(id),
             ("GET", ["sizes"]) => Page("sizes", SizeTable.Select(SizeJson).ToList(), request.Query),
             ("GET", ["images"]) => Page("images", AllImages(), request.Query),
@@ -691,6 +744,28 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
     }
 
     /// <summary>
+    /// Lists the actions posted to a droplet, the newest first.
+    /// </summary>
+    /// <param name="droplet">The droplet.</param>
+    /// <param name="request">The request.</param>
+    /// <returns>The answer, holding the requested page.</returns>
+    private HttpResponseMessage ListActions(FakeDroplet droplet, RecordedRequest request)
+    {
+        var actions = _posted
+            .Where(action => action.DropletId == droplet.Id)
+            .OrderByDescending(action => action.Id)
+            .Select(action => new Dictionary<string, object?>
+            {
+                ["id"] = action.Id,
+                ["status"] = ActionJson(action.Id)["status"],
+                ["type"] = action.Type,
+                ["started_at"] = action.StartedAt.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+            })
+            .ToList();
+        return Page("actions", actions, request.Query);
+    }
+
+    /// <summary>
     /// Runs one action on a droplet.
     /// </summary>
     /// <param name="droplet">The droplet.</param>
@@ -705,8 +780,21 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
 
         using var body = JsonDocument.Parse(request.Body);
         var root = body.RootElement;
+        string? snapshotName = null;
         switch (root.GetProperty("type").GetString())
         {
+            case "snapshot":
+                snapshotName = root.GetProperty("name").GetString() ?? string.Empty;
+                break;
+            case "rebuild":
+                var image = root.GetProperty("image").GetInt64();
+                if (!droplet.Snapshots.Any(snapshot => snapshot.Id == image))
+                {
+                    return Error(HttpStatusCode.UnprocessableEntity, "unprocessable_entity");
+                }
+
+                droplet.RebuiltFrom = image;
+                break;
             case "power_on":
             case "reboot":
                 droplet.Status = "active";
@@ -734,8 +822,138 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
                 return Error(HttpStatusCode.UnprocessableEntity, "unprocessable_entity");
         }
 
-        var action = ActionJson(NewAction(root.GetProperty("type").GetString()));
-        return Json(HttpStatusCode.Created, new Dictionary<string, object?> { ["action"] = action });
+        var type = root.GetProperty("type").GetString() ?? string.Empty;
+        var actionId = NewAction(type);
+        _posted.Add((actionId, droplet.Id, type, _clock.GetUtcNow()));
+        if (snapshotName is not null)
+        {
+            _snapshotActions[actionId] = (droplet, snapshotName);
+        }
+
+        return Json(
+            HttpStatusCode.Created,
+            new Dictionary<string, object?> { ["action"] = ActionJson(actionId) });
+    }
+
+    /// <summary>
+    /// Describes a cloud firewall.
+    /// </summary>
+    /// <param name="firewall">The firewall.</param>
+    /// <returns>The description as the API gives it.</returns>
+    private static Dictionary<string, object?> FirewallJson(FakeFirewall firewall)
+    {
+        return new Dictionary<string, object?>
+        {
+            ["id"] = firewall.Id,
+            ["name"] = firewall.Name,
+            ["droplet_ids"] = firewall.DropletIds,
+            ["inbound_rules"] = firewall.InboundRules,
+            ["outbound_rules"] = firewall.OutboundRules,
+            ["status"] = "succeeded",
+        };
+    }
+
+    /// <summary>
+    /// Lists the cloud firewalls.
+    /// </summary>
+    /// <param name="request">The request.</param>
+    /// <returns>The answer, holding the requested page.</returns>
+    private HttpResponseMessage ListFirewalls(RecordedRequest request)
+    {
+        return Page("firewalls", Firewalls.Values.Select(FirewallJson).ToList(), request.Query);
+    }
+
+    /// <summary>
+    /// Creates a cloud firewall, or replaces the description of one, from the body of the call. A firewall with no
+    /// rule at all is refused, as the platform does.
+    /// </summary>
+    /// <param name="id">The id of the firewall to replace, or <see langword="null"/> to create one.</param>
+    /// <param name="request">The request.</param>
+    /// <returns>The answer.</returns>
+    private HttpResponseMessage SaveFirewall(string? id, RecordedRequest request)
+    {
+        if (id is not null && !Firewalls.ContainsKey(id))
+        {
+            return Error(HttpStatusCode.NotFound, "not_found");
+        }
+
+        using var body = JsonDocument.Parse(request.Body);
+        var root = body.RootElement;
+        var inbound = root.GetProperty("inbound_rules").EnumerateArray().Select(rule => rule.Clone()).ToList();
+        var outbound = root.GetProperty("outbound_rules").EnumerateArray().Select(rule => rule.Clone()).ToList();
+        if (inbound.Count + outbound.Count == 0)
+        {
+            return Error(HttpStatusCode.UnprocessableEntity, "unprocessable_entity");
+        }
+
+        var firewall = id is null ? new FakeFirewall { Id = Guid.NewGuid().ToString("D") } : Firewalls[id];
+        firewall.Name = root.GetProperty("name").GetString() ?? string.Empty;
+        var droplets = root.GetProperty("droplet_ids").EnumerateArray();
+        firewall.DropletIds = droplets.Select(item => item.GetInt64()).ToList();
+        firewall.InboundRules = inbound;
+        firewall.OutboundRules = outbound;
+        Firewalls[firewall.Id] = firewall;
+        return Json(
+            id is null ? HttpStatusCode.Accepted : HttpStatusCode.OK,
+            new Dictionary<string, object?> { ["firewall"] = FirewallJson(firewall) });
+    }
+
+    /// <summary>
+    /// Deletes a cloud firewall.
+    /// </summary>
+    /// <param name="id">The id of the firewall.</param>
+    /// <returns>The answer, which has no body, or not found.</returns>
+    private HttpResponseMessage DeleteFirewall(string id)
+    {
+        return Firewalls.Remove(id)
+            ? new HttpResponseMessage(HttpStatusCode.NoContent)
+            : Error(HttpStatusCode.NotFound, "not_found");
+    }
+
+    /// <summary>
+    /// Lists the images of a droplet, its snapshots and its backups together as the platform does.
+    /// </summary>
+    /// <param name="droplet">The droplet.</param>
+    /// <param name="request">The request.</param>
+    /// <returns>The answer, holding the requested page.</returns>
+    private static HttpResponseMessage ListSnapshots(FakeDroplet droplet, RecordedRequest request)
+    {
+        var images = droplet.Snapshots
+            .Select(snapshot => new Dictionary<string, object?>
+            {
+                ["id"] = snapshot.Id,
+                ["name"] = snapshot.Name,
+                ["created_at"] = "2026-11-10T08:00:00Z",
+                ["min_disk_size"] = 25,
+                ["regions"] = AllRegions,
+                ["size_gigabytes"] = snapshot.SizeGigabytes,
+                ["type"] = snapshot.Type,
+            })
+            .ToList();
+        return Page("snapshots", images, request.Query);
+    }
+
+    /// <summary>
+    /// Deletes a snapshot of any droplet.
+    /// </summary>
+    /// <param name="id">The id as text.</param>
+    /// <returns>The answer, which has no body, or not found.</returns>
+    private HttpResponseMessage DeleteSnapshot(string id)
+    {
+        if (!long.TryParse(id, out var number))
+        {
+            return Error(HttpStatusCode.NotFound, "not_found");
+        }
+
+        foreach (var droplet in Droplets.Values)
+        {
+            if (droplet.Snapshots.RemoveAll(snapshot => snapshot.Id == number) > 0)
+            {
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+        }
+
+        return Error(HttpStatusCode.NotFound, "not_found");
     }
 
     /// <summary>
@@ -751,6 +969,12 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
         }
 
         _pendingReads[number] = Math.Max(0, _pendingReads[number] - 1);
+        if (_pendingReads[number] == 0 && !_failing[number] && _snapshotActions.Remove(number, out var snapshot))
+        {
+            snapshot.Droplet.Snapshots.Add(
+                new FakeSnapshot { Id = _nextSnapshotId++, Name = snapshot.Name });
+        }
+
         return Json(HttpStatusCode.OK, new Dictionary<string, object?> { ["action"] = ActionJson(number) });
     }
 }

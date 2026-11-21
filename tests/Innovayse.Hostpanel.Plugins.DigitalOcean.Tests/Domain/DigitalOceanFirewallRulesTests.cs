@@ -277,7 +277,9 @@ public sealed class DigitalOceanFirewallRulesTests
 
         var read = DigitalOceanFirewallRules.ToHost(set);
 
-        Assert.Equal(["192.0.2.1", "192.0.2.2", "0.0.0.0/0"], read.Select(rule => rule.Address).ToArray());
+        var expected = new string?[] { "192.0.2.1", "192.0.2.2", "0.0.0.0/0" };
+
+        Assert.Equal(expected, read.Select(rule => rule.Address).ToArray());
     }
 
     /// <summary>

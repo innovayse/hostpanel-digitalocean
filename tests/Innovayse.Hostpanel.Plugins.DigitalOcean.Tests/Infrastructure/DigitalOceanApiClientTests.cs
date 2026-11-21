@@ -35,7 +35,7 @@ public sealed class DigitalOceanApiClientTests
     /// <summary>
     /// Gets the fake platform.
     /// </summary>
-    private FakeDigitalOcean Cloud { get; } = new();
+    private FakeDigitalOcean Cloud { get; }
 
     /// <summary>
     /// Gets the logger the client writes to.
@@ -46,6 +46,14 @@ public sealed class DigitalOceanApiClientTests
     /// Gets the clock, which counts the pauses.
     /// </summary>
     private ManualTimeProvider Clock { get; } = new(ProviderHarness.Now);
+
+    /// <summary>
+    /// Initializes the tests with a fake platform that dates its actions by the counted clock.
+    /// </summary>
+    public DigitalOceanApiClientTests()
+    {
+        Cloud = new FakeDigitalOcean(Clock);
+    }
 
     /// <summary>
     /// Builds an answer that lists images, with a link to a next page when asked.

@@ -10,8 +10,8 @@ published `Hostpanel.Sdk` package and implements `IVirtualServerPlugin`, `IVirtu
 
 - Plugin id: `digitalocean`, type `Provisioning`, capabilities `virtualServer`, `virtualServerList`,
   `virtualServerSnapshots` and `virtualServerFirewall`, server module
-  `digitalocean`, manifest version 2, `minHostVersion` 0.8.0 (the first host that fills the product options and the
-  pending outcome of SDK 3.11.0).
+  `digitalocean`, manifest version 2, `minHostVersion`
+  0.10.0 (the first host that ships SDK 3.11.0, which fills the product options and the pending outcome).
 - SDK: `Hostpanel.Sdk` **3.11.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - License: proprietary, all rights reserved by Innovayse (see `LICENSE`).

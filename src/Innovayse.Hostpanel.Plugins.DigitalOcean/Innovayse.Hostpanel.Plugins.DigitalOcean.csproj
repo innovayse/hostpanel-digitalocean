@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>Innovayse.Hostpanel.Plugins.DigitalOcean</AssemblyName>
     <RootNamespace>Innovayse.Hostpanel.Plugins.DigitalOcean</RootNamespace>
-    <Version>1.3.1</Version>
+    <Version>1.3.2</Version>
     <Description>DigitalOcean virtual server plugin for Hostpanel: droplets, sizes, images, power, resize and listing.</Description>
   </PropertyGroup>
 

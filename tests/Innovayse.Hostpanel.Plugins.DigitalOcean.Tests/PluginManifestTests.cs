@@ -162,13 +162,13 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The plugin uses members of the SDK that only a host from 0.8.0 fills (the product options, the pending outcome),
-    /// so the manifest does not offer it to an older host.
+    /// The plugin uses members of the SDK that only a host from 0.10.0, the first to ship SDK 3.11.0, fills (the product options, the pending
+    /// outcome), so the manifest does not offer it to an older host.
     /// </summary>
     [Fact]
     public void Manifest_RequiresAHostThatFillsTheSdkAdditions()
     {
-        Assert.True(Version.Parse(Load().MinHostVersion ?? "0.0.0") >= new Version(0, 8, 0));
+        Assert.True(Version.Parse(Load().MinHostVersion ?? "0.0.0") >= new Version(0, 10, 0));
     }
 
     /// <summary>

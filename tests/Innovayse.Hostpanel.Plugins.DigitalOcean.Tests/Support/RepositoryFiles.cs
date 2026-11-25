@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
 
@@ -18,6 +19,14 @@ internal static class RepositoryFiles
     /// The shortest file a WebP picture can be and still carry its size.
     /// </summary>
     private const int MinWebpBytes = 30;
+
+    /// <summary>
+    /// The number of bytes a PNG file needs before its size can be read: the signature and the image header chunk.
+    /// </summary>
+    private const int MinimumPngBytes = 24;
+
+    /// <summary>The eight bytes every PNG file starts with.</summary>
+    private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
     /// <summary>
     /// Finds the repository root: the nearest folder above the test output that holds a solution file.
@@ -129,5 +138,25 @@ internal static class RepositoryFiles
     private static int ThreeBytes(byte[] bytes, int offset)
     {
         return bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16);
+    }
+
+    /// <summary>Reads the pixel size of a PNG image from its header.</summary>
+    /// <param name="bytes">The file content.</param>
+    /// <returns>
+    /// The width and height, or <see langword="null"/> when the content does not start with the PNG signature and an
+    /// image header chunk.
+    /// </returns>
+    public static (int Width, int Height)? ReadPngSize(byte[] bytes)
+    {
+        if (bytes.Length < MinimumPngBytes
+            || !bytes.AsSpan(0, PngSignature.Length).SequenceEqual(PngSignature)
+            || Encoding.ASCII.GetString(bytes, 12, 4) != "IHDR")
+        {
+            return null;
+        }
+
+        return (
+            BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16)),
+            BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20)));
     }
 }

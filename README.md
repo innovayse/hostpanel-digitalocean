@@ -230,8 +230,7 @@ Read `rules/` before changing anything. Releases are described in `rules/plugin.
 The DigitalOcean name and logo belong to their owner and are used here only to identify the integration. The logo comes
 from the official DigitalOcean press kit (https://www.digitalocean.com/press, the archive `DO Logo Assets.zip`).
 
-- `src/Innovayse.Hostpanel.Plugins.DigitalOcean/assets/icon.svg` is
-  `Logos-RGB/Stacked/svg/logo-stacked-black-RGB.svg` from that archive with its paths, shapes and colours unchanged.
-  Only `role="img"` and a `<title>` were added, and the editor comment of the generator was dropped.
+- `src/Innovayse.Hostpanel.Plugins.DigitalOcean/assets/icon.png` is the plugin icon: the official square DigitalOcean
+  app icon (180 by 180 pixels, unaltered), so it stays readable at small sizes and on dark backgrounds.
 - The cover and the screenshots in `screenshots/`, and their sources in `design/`, embed that same logo unchanged on a
   white ground, with clear space around it.

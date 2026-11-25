@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Tests.Support;
 
 namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests;
@@ -10,6 +9,11 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Tests;
 /// </summary>
 public sealed class PluginListingTests
 {
+    /// <summary>
+    /// The smallest side of the plugin icon the listing accepts, in pixels.
+    /// </summary>
+    private const int MinIconSide = 32;
+
     /// <summary>
     /// The most tags a manifest may list.
     /// </summary>
@@ -132,34 +136,36 @@ public sealed class PluginListingTests
     }
 
     /// <summary>
-    /// The icon the manifest names exists, is an SVG and carries a title, so the marketplace and the host can show it.
+    /// The icon the manifest names is the official DigitalOcean app icon as a PNG, square and at least
+    /// <see cref="MinIconSide"/> pixels on a side, so it stays readable at small sizes and on dark backgrounds.
     /// </summary>
     [Fact]
-    public void Icon_ExistsAsATitledSvg()
+    public void Icon_IsTheOfficialSquareAppIconAsAPng()
     {
-        var path = RepositoryFiles.InPlugin("assets", "icon.svg");
+        var bytes = File.ReadAllBytes(RepositoryFiles.InPlugin("assets", "icon.png"));
+        var size = RepositoryFiles.ReadPngSize(bytes);
 
-        Assert.True(File.Exists(path));
-        var text = File.ReadAllText(path);
-        Assert.Contains("<svg", text, StringComparison.Ordinal);
-        Assert.Contains("<title>DigitalOcean</title>", text, StringComparison.Ordinal);
+        Assert.NotNull(size);
+        Assert.Equal(size.Value.Width, size.Value.Height);
+        Assert.True(size.Value.Width >= MinIconSide, "The icon must be at least " + MinIconSide + " pixels wide.");
     }
 
     /// <summary>
-    /// The icon is the stacked black RGB logo of the DigitalOcean press kit: its fifteen paths and three rectangles,
-    /// its view box, no colour of our own, and nothing added but the role and the title.
+    /// The PNG reader takes the size from a signed image header and refuses a file that is not a PNG, so the icon
+    /// test below cannot pass on the wrong kind of file.
     /// </summary>
     [Fact]
-    public void Icon_IsThePressKitLogoWithOnlyARoleAndATitle()
+    public void ReadPngSize_ReadsASignedHeaderAndRefusesAnythingElse()
     {
-        var text = File.ReadAllText(RepositoryFiles.InPlugin("assets", "icon.svg"));
+        var png = new byte[24];
+        new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }.CopyTo(png, 0);
+        "IHDR"u8.CopyTo(png.AsSpan(12));
+        png[19] = 192;
+        png[23] = 96;
 
-        Assert.Equal(15, Regex.Matches(text, "<path ").Count);
-        Assert.Equal(3, Regex.Matches(text, "<rect ").Count);
-        Assert.Contains("viewBox=\"0 0 1009.7 755.3\"", text, StringComparison.Ordinal);
-        Assert.Contains("role=\"img\"", text, StringComparison.Ordinal);
-        Assert.DoesNotContain(" fill=\"", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("<text", text, StringComparison.Ordinal);
+        Assert.Equal((192, 96), RepositoryFiles.ReadPngSize(png));
+        Assert.Null(RepositoryFiles.ReadPngSize(new byte[24]));
+        Assert.Null(RepositoryFiles.ReadPngSize([1, 2, 3]));
     }
 
     /// <summary>

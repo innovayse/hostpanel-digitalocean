@@ -57,7 +57,7 @@ jobs:
           cp "$PROJECT_DIR/plugin.json" dist/digitalocean/
           cp CHANGELOG.md dist/digitalocean/
           mkdir -p dist/digitalocean/assets
-          cp "$PROJECT_DIR/assets/icon.svg" dist/digitalocean/assets/
+          cp "$PROJECT_DIR/assets/icon.png" dist/digitalocean/assets/
           mkdir -p dist/digitalocean/screenshots
           cp screenshots/*.webp dist/digitalocean/screenshots/
           count=$(find dist/digitalocean -type f | wc -l)

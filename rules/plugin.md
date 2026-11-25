@@ -32,7 +32,7 @@ creates the plugin and the plugin has to compose itself. `Architecture/LayerDepe
 - `id` is the plugin id: lower case, digits and single hyphens, never changed after release.
 - `author` is `Innovayse`. `type` is `Provisioning`. `capabilities` lists `virtualServer`, `virtualServerList`,
   `virtualServerSnapshots` and `virtualServerFirewall`, the interfaces the provider implements, and never `virtualServerBackups`
-  or `virtualServerConsole`, which it does not implement. `minHostVersion` is 0.8.0, because the plugin uses members of SDK 3.11.0.
+  or `virtualServerConsole`, which it does not implement. `minHostVersion` is 0.10.0, the first host that ships SDK 3.11.0, because the plugin uses members of SDK 3.11.0.
   `serverModules` lists the module ids the plugin serves.
 - `settings` declares the settings the plugin reads, with the keys written once in `DigitalOceanConfigKeys`. The names of the
   five choices a product can also make through the host's `ProductOptions` (`ipv6`, `monitoring`, `backups`, `vpcUuid`,

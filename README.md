@@ -144,7 +144,12 @@ ours on the platform's side. A cloud firewall only allows traffic, so:
 - A rebuild and a root password reset are `NotSupported`: the only moment DigitalOcean takes a chosen root password is
   the first boot configuration of a create.
 - The plugin cannot tell why DigitalOcean refused a create (an unknown region, a droplet limit, an invalid size): all
-  of them are `422 unprocessable_entity`, so the refusal is `Other`. `LimitReached` is never reported.
+  of them are `422 unprocessable_entity` with no separate error id, so the refusal is `Other` and nothing is created.
+  `LimitReached` is never reported, and the platform's sentence is never read or logged.
+- The SDK's virtual server contract has no locations catalog (only `ListImagesAsync` and `ListPlansAsync`), so the
+  region stays the single plugin setting. A rebuild cannot be implemented either: DigitalOcean's rebuild action takes
+  only an image and does not answer a root password, while the SDK's `VirtualServerRootPassword` reads a null password
+  as "the requested password was applied".
 - DigitalOcean keeps no name unique, so two creates for the same service and name that run at the same moment can make
   two droplets, and the plugin does not guard against it.
 - A plan change that is interrupted by a fault or an answer that leaves the outcome unknown leaves the droplet off and

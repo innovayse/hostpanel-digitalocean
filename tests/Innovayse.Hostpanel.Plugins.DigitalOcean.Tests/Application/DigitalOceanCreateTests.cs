@@ -380,6 +380,30 @@ public sealed class DigitalOceanCreateTests
     }
 
     /// <summary>
+    /// A create refused because the account reached its droplet limit (HTTP 422 <c>unprocessable_entity</c> whose message
+    /// names the limit, see https://docs.digitalocean.com/reference/api/digitalocean/#tag/Droplets/operation/droplets_create)
+    /// is a final refusal that creates nothing and never repeats the platform's sentence. DigitalOcean documents no
+    /// separate error id for it, so it is <c>Other</c> and not <c>LimitReached</c>.
+    /// </summary>
+    [Fact]
+    public async Task Create_DropletLimitReached_IsRefusedWithOtherAndNothingIsCreated()
+    {
+        const string LimitMessage = "creating this/these droplet(s) will exceed your droplet limit";
+        Harness.Cloud.Override = request => request.Method == HttpMethod.Post && request.Path == "/v2/droplets"
+            ? FakeDigitalOcean.Error(HttpStatusCode.UnprocessableEntity, "unprocessable_entity", LimitMessage)
+            : null;
+
+        var result = await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Refused, result.Outcome);
+        Assert.Equal(PanelRefusalReason.Other, result.Reason);
+        Assert.Empty(Harness.Cloud.Droplets);
+        Assert.DoesNotContain(
+            Harness.Log.Lines,
+            line => line.Contains("droplet limit", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// A 422 that does not carry the platform's own error id is not read as a refusal.
     /// </summary>
     [Fact]

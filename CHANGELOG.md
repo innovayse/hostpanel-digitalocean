@@ -6,6 +6,14 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A test for a create refused because the account reached its droplet limit.
+
+### Documentation
+
+- The README records why rebuild, root password reset and a locations catalog are not offered (SDK contract).
+
 ## [1.3.2] - 2026-11-25
 
 ### Fixed

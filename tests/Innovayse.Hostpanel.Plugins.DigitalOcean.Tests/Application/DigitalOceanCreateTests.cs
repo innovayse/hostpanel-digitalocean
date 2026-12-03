@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Provisioning;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Domain.Exceptions;
 using Innovayse.Hostpanel.Plugins.DigitalOcean.Infrastructure.Configuration;
@@ -40,6 +41,49 @@ public sealed class DigitalOceanCreateTests
         Assert.Equal("fra1", droplet.Region);
         Assert.Contains("hostpanel-service-42", droplet.Tags);
         Assert.Equal(1, Harness.Clock.Pauses);
+    }
+
+    /// <summary>
+    /// A location the host chose replaces the region setting, and the size is looked up in that region.
+    /// </summary>
+    [Fact]
+    public async Task Create_LocationChosenByTheHost_CreatesTheDropletInThatRegion()
+    {
+        var context = ProviderHarness.Create() with { LocationId = "nyc3", Plan = new PanelPackage("s-4vcpu-8gb") };
+
+        var result = await Harness.Provider.CreateServerAsync(context, CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        Assert.Equal("nyc3", Assert.Single(Harness.Cloud.Droplets.Values).Region);
+    }
+
+    /// <summary>
+    /// A location that is not a slug is refused with <c>Other</c> before any request is sent.
+    /// </summary>
+    [Fact]
+    public async Task Create_LocationThatIsNoSlug_IsRefusedBeforeAnyRequest()
+    {
+        var context = ProviderHarness.Create() with { LocationId = "../droplets" };
+
+        var result = await Harness.Provider.CreateServerAsync(context, CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Refused, result.Outcome);
+        Assert.Equal(PanelRefusalReason.Other, result.Reason);
+        Assert.Empty(Harness.Cloud.Requests);
+    }
+
+    /// <summary>
+    /// A size the chosen location does not offer is refused as unknown, and nothing is created.
+    /// </summary>
+    [Fact]
+    public async Task Create_SizeNotOfferedInTheChosenLocation_IsPackageUnknown()
+    {
+        var context = ProviderHarness.Create() with { LocationId = "fra1", Plan = new PanelPackage("s-4vcpu-8gb") };
+
+        var result = await Harness.Provider.CreateServerAsync(context, CancellationToken.None);
+
+        Assert.Equal(PanelRefusalReason.PackageUnknown, result.Reason);
+        Assert.Empty(Harness.Cloud.Droplets);
     }
 
     /// <summary>
@@ -380,17 +424,20 @@ public sealed class DigitalOceanCreateTests
     }
 
     /// <summary>
-    /// A create refused because the account reached its droplet limit (HTTP 422 <c>unprocessable_entity</c> whose message
-    /// names the limit, see https://docs.digitalocean.com/reference/api/digitalocean/#tag/Droplets/operation/droplets_create)
-    /// is a final refusal that creates nothing and never repeats the platform's sentence. DigitalOcean documents no
-    /// separate error id for it, so it is <c>Other</c> and not <c>LimitReached</c>.
+    /// A create refused for quota or capacity (the account at its droplet limit, or a size the region has no capacity
+    /// for) is a final refusal that creates nothing and never repeats the platform's sentence. The API reference
+    /// (https://docs.digitalocean.com/reference/api/reference/droplets/, "Create a New Droplet") documents no error id
+    /// for either case: the platform answers a 422 <c>unprocessable_entity</c> whose message alone tells them apart, and
+    /// the plugin never reads the message, so it is <c>Other</c> and not <c>LimitReached</c>.
     /// </summary>
-    [Fact]
-    public async Task Create_DropletLimitReached_IsRefusedWithOtherAndNothingIsCreated()
+    /// <param name="message">A message in the style of the platform's limit and capacity refusals.</param>
+    [Theory]
+    [InlineData("creating this/these droplet(s) will exceed your droplet limit")]
+    [InlineData("Size is not available in this region.")]
+    public async Task Create_QuotaOrCapacityRefusal_IsRefusedWithOtherAndNothingIsCreated(string message)
     {
-        const string LimitMessage = "creating this/these droplet(s) will exceed your droplet limit";
         Harness.Cloud.Override = request => request.Method == HttpMethod.Post && request.Path == "/v2/droplets"
-            ? FakeDigitalOcean.Error(HttpStatusCode.UnprocessableEntity, "unprocessable_entity", LimitMessage)
+            ? FakeDigitalOcean.Error(HttpStatusCode.UnprocessableEntity, "unprocessable_entity", message)
             : null;
 
         var result = await Harness.Provider.CreateServerAsync(ProviderHarness.Create(), CancellationToken.None);
@@ -398,9 +445,7 @@ public sealed class DigitalOceanCreateTests
         Assert.Equal(PanelOperationOutcome.Refused, result.Outcome);
         Assert.Equal(PanelRefusalReason.Other, result.Reason);
         Assert.Empty(Harness.Cloud.Droplets);
-        Assert.DoesNotContain(
-            Harness.Log.Lines,
-            line => line.Contains("droplet limit", StringComparison.Ordinal));
+        Assert.DoesNotContain(Harness.Log.Lines, line => line.Contains(message, StringComparison.Ordinal));
     }
 
     /// <summary>

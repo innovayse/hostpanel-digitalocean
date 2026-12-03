@@ -112,6 +112,48 @@ internal sealed class DigitalOceanApiClient : IDigitalOceanApi
     }
 
     /// <inheritdoc/>
+    public async Task<DigitalOceanResult<IReadOnlyList<VirtualServerLocation>>> ListLocationsAsync(CancellationToken ct)
+    {
+        var regions = await ReadAllAsync<DigitalOceanRegionsWire, VirtualServerLocation>(
+            DigitalOceanOperations.ListRegions,
+            DigitalOceanPaths.Regions,
+            [],
+            DigitalOceanWireMapper.ToLocationPage,
+            ct);
+        if (regions.Failure is { } regionFailure)
+        {
+            return DigitalOceanResult<IReadOnlyList<VirtualServerLocation>>.Fail(regionFailure);
+        }
+
+        // A size names the regions that offer it, so the sizes are read once and matched against each region with the
+        // same rule the plan list and the create use.
+        var sizes = await ReadAllAsync<DigitalOceanSizesWire, DigitalOceanSizeWire>(
+            DigitalOceanOperations.ListPlans,
+            DigitalOceanPaths.Sizes,
+            [],
+            DigitalOceanWireMapper.ToSizeWirePage,
+            ct);
+        if (sizes.Failure is { } sizeFailure)
+        {
+            return DigitalOceanResult<IReadOnlyList<VirtualServerLocation>>.Fail(sizeFailure);
+        }
+
+        var locations = regions.Value
+            .DistinctBy(location => location.Id)
+            .Select(location => location with
+            {
+                AvailablePlans = sizes.Value
+                    .Select(size => DigitalOceanWireMapper.ToPlan(size, location.Id))
+                    .OfType<VirtualServerPlan>()
+                    .Select(plan => plan.Name)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList(),
+            })
+            .ToList();
+        return DigitalOceanResult<IReadOnlyList<VirtualServerLocation>>.Accept(locations);
+    }
+
+    /// <inheritdoc/>
     public async Task<DigitalOceanResult<VirtualServerPlan>> FindPlanAsync(
         string slug,
         string? region,

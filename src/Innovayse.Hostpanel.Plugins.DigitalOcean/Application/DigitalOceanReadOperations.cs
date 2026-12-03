@@ -127,6 +127,23 @@ internal sealed class DigitalOceanReadOperations
     }
 
     /// <summary>
+    /// Lists the regions new droplets can be created in, each with the sizes it offers.
+    /// </summary>
+    /// <param name="api">The client of the account.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Every location once, or a refusal.</returns>
+    public async Task<ValueResult<IReadOnlyList<VirtualServerLocation>, PanelRefusalReason>> ListLocationsAsync(
+        IDigitalOceanApi api,
+        CancellationToken ct)
+    {
+        var locations = await api.ListLocationsAsync(ct);
+        return locations.Failure is { } failure
+            ? ValueResult<IReadOnlyList<VirtualServerLocation>, PanelRefusalReason>.Refused(
+                DigitalOceanErrors.ToRefusal(failure))
+            : ValueResult<IReadOnlyList<VirtualServerLocation>, PanelRefusalReason>.Done(locations.Value);
+    }
+
+    /// <summary>
     /// Lists one page of the droplets of the account. DigitalOcean documents no sort order for the list, so a droplet
     /// created or deleted while a listing runs can be seen twice or missed; a listing that follows the cursors to the
     /// end of an account that does not change returns every droplet exactly once. The cursor is the next page number.

@@ -36,6 +36,34 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
     ];
 
     /// <summary>
+    /// The regions <c>GET /v2/regions</c> lists: the two of the fake, one listed twice and one that takes no new droplets.
+    /// </summary>
+    private static readonly (string Slug, string Name, bool Available)[] RegionTable =
+    [
+        ("fra1", "Frankfurt 1", true),
+        ("nyc3", "New York 3", true),
+        ("fra1", "Frankfurt 1", true),
+        ("sfo1", "San Francisco 1", false),
+    ];
+
+    /// <summary>
+    /// Describes a region as <c>GET /v2/regions</c> lists it.
+    /// </summary>
+    /// <param name="region">The region.</param>
+    /// <returns>The region's members.</returns>
+    private static Dictionary<string, object?> RegionJson((string Slug, string Name, bool Available) region)
+    {
+        return new Dictionary<string, object?>
+        {
+            ["slug"] = region.Slug,
+            ["name"] = region.Name,
+            ["available"] = region.Available,
+            ["features"] = new[] { "backups", "ipv6" },
+            ["sizes"] = SizeTable.Select(size => size.Slug).ToArray(),
+        };
+    }
+
+    /// <summary>
     /// The regions each size is offered in; a size not listed here is offered in both of the regions of the fake.
     /// </summary>
     private static readonly Dictionary<string, string[]> SizeRegions = new() { ["s-4vcpu-8gb"] = ["nyc3"] };
@@ -525,6 +553,7 @@ internal sealed class FakeDigitalOcean : HttpMessageHandler
             ("DELETE", ["firewalls", var id]) => DeleteFirewall(id),
             ("GET", ["actions", var id]) => ReadAction(id),
             ("GET", ["sizes"]) => Page("sizes", SizeTable.Select(SizeJson).ToList(), request.Query),
+            ("GET", ["regions"]) => Page("regions", RegionTable.Select(RegionJson).ToList(), request.Query),
             ("GET", ["images"]) => Page("images", AllImages(), request.Query),
             ("GET", ["images", var slug]) => ReadImage(slug),
             ("GET", ["monitoring", "metrics", "droplet", var metric]) => ReadMetric(metric, request),

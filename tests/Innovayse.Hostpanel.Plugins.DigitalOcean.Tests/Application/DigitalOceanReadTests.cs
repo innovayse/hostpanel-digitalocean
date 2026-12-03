@@ -277,6 +277,41 @@ public sealed class DigitalOceanReadTests
     }
 
     /// <summary>
+    /// The locations are the regions that take new droplets, once each, named as the platform names them, with the
+    /// orderable sizes each one offers; DigitalOcean gives no country or city.
+    /// </summary>
+    [Fact]
+    public async Task ListLocations_ListsTheRegionsThatTakeDropletsWithTheirSizes()
+    {
+        var result = await Harness.Provider.ListLocationsAsync(
+            new VirtualServerCatalogContext(ProviderHarness.Server()),
+            CancellationToken.None);
+
+        Assert.Equal(PanelOperationOutcome.Succeeded, result.Outcome);
+        var locations = result.Value ?? [];
+        Assert.Equal(["fra1", "nyc3"], locations.Select(location => location.Id).ToArray());
+        var frankfurt = locations.Single(location => location.Id == "fra1");
+        Assert.Equal("Frankfurt 1", frankfurt.Name);
+        Assert.Null(frankfurt.CountryCode);
+        Assert.Null(frankfurt.City);
+        Assert.Equal(["s-1vcpu-1gb", "s-1vcpu-2gb", "s-2vcpu-4gb"], frankfurt.AvailablePlans!.ToArray());
+        Assert.Contains("s-4vcpu-8gb", locations.Single(location => location.Id == "nyc3").AvailablePlans!);
+    }
+
+    /// <summary>
+    /// The location catalogue meets the SDK's contract; with no region setting the plan list names every orderable size.
+    /// </summary>
+    [Fact]
+    public async Task ListLocations_IsAWellFormedCatalogue()
+    {
+        var harness = new ProviderHarness(null);
+
+        await VirtualServerContract.AssertLocationsAreWellFormedAsync(
+            harness.Provider,
+            new VirtualServerCatalogContext(ProviderHarness.Server()));
+    }
+
+    /// <summary>
     /// A plugin with no region yet lists every size that can be ordered, since there is nothing to filter by.
     /// </summary>
     [Fact]

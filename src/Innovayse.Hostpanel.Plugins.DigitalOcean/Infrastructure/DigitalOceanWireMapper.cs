@@ -142,6 +142,51 @@ internal static class DigitalOceanWireMapper
     }
 
     /// <summary>
+    /// Maps a region to a location without its plans, leaving it out unless new droplets can be created in it and it has
+    /// a slug and a name. DigitalOcean gives no country or city for a region, so neither is set.
+    /// </summary>
+    /// <param name="wire">The region.</param>
+    /// <returns>The location, or <see langword="null"/> for a region the plugin leaves out.</returns>
+    public static VirtualServerLocation? ToLocation(DigitalOceanRegionWire wire)
+    {
+        if (wire.Slug is not { } slug
+            || !DigitalOceanSlugs.IsValid(slug)
+            || string.IsNullOrWhiteSpace(wire.Name)
+            || wire.Available is not true)
+        {
+            return null;
+        }
+
+        return new VirtualServerLocation(slug, wire.Name, null, null, null);
+    }
+
+    /// <summary>
+    /// Maps a page of regions, leaving out the ones <see cref="ToLocation"/> leaves out.
+    /// </summary>
+    /// <param name="wire">The answer.</param>
+    /// <param name="page">The number of the page the answer is for.</param>
+    /// <returns>The page.</returns>
+    public static DigitalOceanPage<VirtualServerLocation> ToLocationPage(DigitalOceanRegionsWire wire, int page)
+    {
+        var locations = (wire.Regions ?? []).Select(ToLocation).OfType<VirtualServerLocation>().ToList();
+        return new DigitalOceanPage<VirtualServerLocation>(locations, NextPage(wire.Links, page), wire.Meta?.Total);
+    }
+
+    /// <summary>
+    /// Maps a page of sizes as the platform describes them, so the regions of each size can be matched later.
+    /// </summary>
+    /// <param name="wire">The answer.</param>
+    /// <param name="page">The number of the page the answer is for.</param>
+    /// <returns>The page.</returns>
+    public static DigitalOceanPage<DigitalOceanSizeWire> ToSizeWirePage(DigitalOceanSizesWire wire, int page)
+    {
+        return new DigitalOceanPage<DigitalOceanSizeWire>(
+            (wire.Sizes ?? []).OfType<DigitalOceanSizeWire>().ToList(),
+            NextPage(wire.Links, page),
+            wire.Meta?.Total);
+    }
+
+    /// <summary>
     /// Maps a page of images, leaving out the ones that cannot be installed.
     /// </summary>
     /// <param name="wire">The answer.</param>

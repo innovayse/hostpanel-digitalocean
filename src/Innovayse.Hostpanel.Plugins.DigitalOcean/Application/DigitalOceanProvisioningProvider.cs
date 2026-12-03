@@ -35,7 +35,11 @@ namespace Innovayse.Hostpanel.Plugins.DigitalOcean.Application;
 /// change nothing, so the host never believes a password was set that was not.
 /// </remarks>
 public sealed class DigitalOceanProvisioningProvider
-    : ProvisioningProviderBase, IVirtualServerListPlugin, IVirtualServerSnapshotPlugin, IVirtualServerFirewallPlugin
+    : ProvisioningProviderBase,
+        IVirtualServerListPlugin,
+        IVirtualServerLocationPlugin,
+        IVirtualServerSnapshotPlugin,
+        IVirtualServerFirewallPlugin
 {
     /// <summary>
     /// The plugin id as declared in plugin.json.
@@ -131,7 +135,11 @@ public sealed class DigitalOceanProvisioningProvider
         return OnAccountAsync(
             context.Server,
             Denied<VirtualServerInstance>(),
-            api => _lifecycle.CreateAsync(api, context, ReadSettings()?.WithOptions(context.ProductOptions), ct));
+            api => _lifecycle.CreateAsync(
+                api,
+                context,
+                ReadSettings()?.WithLocation(context.LocationId)?.WithOptions(context.ProductOptions),
+                ct));
     }
 
     /// <inheritdoc/>
@@ -232,6 +240,17 @@ public sealed class DigitalOceanProvisioningProvider
             context.Server,
             Denied<IReadOnlyList<VirtualServerImage>>(),
             api => _reads.ListImagesAsync(api, ct));
+    }
+
+    /// <inheritdoc/>
+    public Task<ValueResult<IReadOnlyList<VirtualServerLocation>, PanelRefusalReason>> ListLocationsAsync(
+        VirtualServerCatalogContext context,
+        CancellationToken ct)
+    {
+        return OnAccountAsync(
+            context.Server,
+            Denied<IReadOnlyList<VirtualServerLocation>>(),
+            api => _reads.ListLocationsAsync(api, ct));
     }
 
     /// <inheritdoc/>

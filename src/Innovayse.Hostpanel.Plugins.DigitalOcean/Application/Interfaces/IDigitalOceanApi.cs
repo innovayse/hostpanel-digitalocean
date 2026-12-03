@@ -56,6 +56,14 @@ internal interface IDigitalOceanApi
     Task<DigitalOceanResult<IReadOnlyList<VirtualServerPlan>>> ListPlansAsync(string? region, CancellationToken ct);
 
     /// <summary>
+    /// Lists the regions new droplets can be created in, every region once, each with the sizes
+    /// <see cref="ListPlansAsync"/> lists for it.
+    /// </summary>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The locations; the id of a location is the region slug.</returns>
+    Task<DigitalOceanResult<IReadOnlyList<VirtualServerLocation>>> ListLocationsAsync(CancellationToken ct);
+
+    /// <summary>
     /// Finds a plan by its slug.
     /// </summary>
     /// <param name="slug">The size slug.</param>

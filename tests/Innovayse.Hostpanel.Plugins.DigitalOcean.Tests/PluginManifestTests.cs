@@ -67,6 +67,7 @@ public sealed class PluginManifestTests
             [
                 PluginCapabilities.VirtualServer,
                 PluginCapabilities.VirtualServerList,
+                PluginCapabilities.VirtualServerLocations,
                 PluginCapabilities.VirtualServerSnapshots,
                 PluginCapabilities.VirtualServerFirewall,
             ],
@@ -89,6 +90,7 @@ public sealed class PluginManifestTests
         Assert.Equal(typeof(DigitalOceanProvisioningProvider), type);
         Assert.True(typeof(IVirtualServerPlugin).IsAssignableFrom(type));
         Assert.True(typeof(IVirtualServerListPlugin).IsAssignableFrom(type));
+        Assert.True(typeof(IVirtualServerLocationPlugin).IsAssignableFrom(type));
         Assert.True(typeof(IVirtualServerSnapshotPlugin).IsAssignableFrom(type));
         Assert.True(typeof(IVirtualServerFirewallPlugin).IsAssignableFrom(type));
         Assert.False(typeof(IVirtualServerBackupPlugin).IsAssignableFrom(type));
@@ -162,13 +164,13 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The plugin uses members of the SDK that only a host from 0.10.0, the first to ship SDK 3.11.0, fills (the product options, the pending
-    /// outcome), so the manifest does not offer it to an older host.
+    /// The plugin uses members of the SDK that only a host from 0.12.0, the first to ship SDK 3.19.0, fills (the product options, the pending
+    /// outcome, the location catalogue and the location of a create), so the manifest does not offer it to an older host.
     /// </summary>
     [Fact]
     public void Manifest_RequiresAHostThatFillsTheSdkAdditions()
     {
-        Assert.True(Version.Parse(Load().MinHostVersion ?? "0.0.0") >= new Version(0, 10, 0));
+        Assert.True(Version.Parse(Load().MinHostVersion ?? "0.0.0") >= new Version(0, 11, 0));
     }
 
     /// <summary>

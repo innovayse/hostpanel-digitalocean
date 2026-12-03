@@ -50,6 +50,17 @@ internal sealed record DigitalOceanSettings(string? Region, DigitalOceanDropletO
     }
 
     /// <summary>
+    /// Applies the location the host chose for one create: it replaces the region setting, and the create checks it
+    /// like the setting, so a value that is not a slug is refused before any request.
+    /// </summary>
+    /// <param name="locationId">The location id the host sent, or <see langword="null"/> to keep the region setting.</param>
+    /// <returns>The settings with the region of the location.</returns>
+    public DigitalOceanSettings WithLocation(string? locationId)
+    {
+        return locationId is null ? this : this with { Region = locationId.Trim() };
+    }
+
+    /// <summary>
     /// Lays the per product choices of the host over these settings. A choice the product makes wins over the plugin
     /// wide setting of the same name, and a choice it leaves out, or leaves empty, keeps the setting. The same rules
     /// decide whether a value is usable as for a setting, so a flag or a network id is validated in one place.

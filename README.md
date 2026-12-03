@@ -6,13 +6,14 @@
 A virtual server plugin for [Hostpanel](https://github.com/innovayse/hostpanel) that runs droplets on DigitalOcean. It
 is owned and published by Innovayse. It is an external plugin: a separate .NET class library that references only the
 published `Hostpanel.Sdk` package and implements `IVirtualServerPlugin`, `IVirtualServerListPlugin`,
-`IVirtualServerSnapshotPlugin` and `IVirtualServerFirewallPlugin`.
+`IVirtualServerLocationPlugin`, `IVirtualServerSnapshotPlugin` and `IVirtualServerFirewallPlugin`.
 
 - Plugin id: `digitalocean`, type `Provisioning`, capabilities `virtualServer`, `virtualServerList`,
-  `virtualServerSnapshots` and `virtualServerFirewall`, server module
+  `virtualServerLocations`, `virtualServerSnapshots` and `virtualServerFirewall`, server module
   `digitalocean`, manifest version 2, `minHostVersion`
-  0.10.0 (the first host that ships SDK 3.11.0, which fills the product options and the pending outcome).
-- SDK: `Hostpanel.Sdk` **3.11.0** from nuget.org, pinned in `Directory.Packages.props`.
+  0.12.0 (the first host that ships SDK 3.19.0, which adds the location catalogue and the location of a create; 3.11.0
+  added the product options and the pending outcome).
+- SDK: `Hostpanel.Sdk` **3.19.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - License: proprietary, all rights reserved by Innovayse (see `LICENSE`).
 
@@ -25,7 +26,7 @@ by its slug (for example `s-1vcpu-2gb`), and an image is a distribution image, n
 
 | Host operation | DigitalOcean call (API v2) | Notes |
 |---|---|---|
-| Create | `GET /droplets?tag_name=`, `GET /sizes`, `GET /images/{slug}`, `POST /droplets` | Keyed on the droplet name and the tag `hostpanel-service-<service id>`. A droplet the service tagged that holds the name is the earlier attempt: `AlreadyApplied` with its reference, once the platform has finished creating it. DigitalOcean keeps no name unique, so another droplet with the same name does not stop the create. The size, which the configured region must offer, and the image are looked up first (`PackageUnknown`, `ImageUnknown`). The body carries `ipv6`, `monitoring`, `backups` and, when set, `vpc_uuid` from the settings. The call waits for the create action and reads the droplet again for its addresses. The root password and an SSH key reach the droplet in its first boot configuration (cloud-init user data). |
+| Create | `GET /droplets?tag_name=`, `GET /sizes`, `GET /images/{slug}`, `POST /droplets` | Keyed on the droplet name and the tag `hostpanel-service-<service id>`. A droplet the service tagged that holds the name is the earlier attempt: `AlreadyApplied` with its reference, once the platform has finished creating it. DigitalOcean keeps no name unique, so another droplet with the same name does not stop the create. The size, which the chosen location (or else the configured region) must offer, and the image are looked up first (`PackageUnknown`, `ImageUnknown`). The body carries `ipv6`, `monitoring`, `backups` and, when set, `vpc_uuid` from the settings. The call waits for the create action and reads the droplet again for its addresses. The root password and an SSH key reach the droplet in its first boot configuration (cloud-init user data). |
 | Start | `power_on` action | The droplet is read first; one already running is `AlreadyApplied`. A droplet that is new, locked or archived makes the call throw so the host retries. |
 | Stop | `shutdown` action, then `power_off` | The system is asked to shut down and the call waits up to a minute for it. If the shutdown action errors or does not end within that minute, the power is cut with a `power_off` action; a call that times out, cannot reach the platform or cannot read the action leaves the outcome unknown and throws. A droplet that is already off is `AlreadyApplied`. |
 | Reboot | `reboot` action | A soft reboot. A stopped droplet is refused (`Other`). |
@@ -42,6 +43,7 @@ by its slug (for example `s-1vcpu-2gb`), and an image is a distribution image, n
 | Delete a snapshot | `GET /droplets/{id}/snapshots`, `DELETE /snapshots/{id}` | Only a snapshot the droplet's list shows is deleted. An id the list does not show, an automatic backup, an id of another droplet and text that is not an id are `AlreadyApplied` without a delete, so a snapshot of someone else is never removed. A `404` at the delete is `AlreadyApplied`. |
 | Firewall rules | `GET /firewalls`, `POST /firewalls`, `PUT /firewalls/{id}`, `DELETE /firewalls/{id}` | The rules are one cloud firewall named `hostpanel-<service id>` and applied to the droplet only; see "Firewall" below. |
 | Usage | `GET /droplets/{id}`, `GET /monitoring/metrics/droplet/cpu`, `memory_total`, `memory_available` | Power state, and the memory, disk and included traffic of the size in bytes. For a running droplet that is not suspended also the processor load (the share of the growth of the processor time counters that was not idle, over the last five minutes) and the memory in use (total less available). A droplet without the monitoring agent, a token that may not read metrics or an answer the plugin cannot read leave those two figures out; they are not a refusal. No disk in use and no traffic used: DigitalOcean reports traffic only as a rate series and the SDK usage has no place for a series yet. |
+| Locations | `GET /regions`, `GET /sizes` | Every page is read. Regions that take new droplets, once each, with the orderable sizes that name them (see below). |
 | Plans, images | `GET /sizes`, `GET /images?type=distribution` | Every page is read. Sizes that cannot be ordered, sizes the configured region does not offer (a size that names no regions is not trusted), and images that are private, retired or not available, are left out. With no region setting the sizes are not filtered by region. |
 | List servers | `GET /droplets` | Pages of 200; the cursor is the next page number. A droplet whose service tag names a suspended service is listed as suspended (one read of the plugin's store per tagged droplet). |
 | Test connection | `GET /droplets?per_page=1` | Never throws for a platform that cannot be reached. The count is `meta.total`; DigitalOcean reports no version. |
@@ -82,7 +84,7 @@ The host server record supplies the **host name** `api.digitalocean.com`, SSL on
 
 | Key | Meaning |
 |---|---|
-| `region` | The slug of the region new droplets are created in, for example `fra1`. Required. A create is refused (`Other`) without a request when it is missing or is not a slug. It also narrows the plan list to the sizes the region offers. |
+| `region` | The slug of the region new droplets are created in when the host sends no location, for example `fra1`. A location the host chose replaces it for that create. Required. A create is refused (`Other`) without a request when it is missing or is not a slug. It also narrows the plan list to the sizes the region offers. |
 | `ipv6` | `true` or `false`, default `true`: give new droplets an IPv6 address. |
 | `monitoring` | `true` or `false`, default `true`: install the monitoring agent on new droplets. The processor load and memory in use of the usage need it. |
 | `backups` | `true` or `false`, default `false`: turn on automatic backups for new droplets. DigitalOcean bills them extra. |
@@ -146,8 +148,19 @@ ours on the platform's side. A cloud firewall only allows traffic, so:
 - The plugin cannot tell why DigitalOcean refused a create (an unknown region, a droplet limit, an invalid size): all
   of them are `422 unprocessable_entity` with no separate error id, so the refusal is `Other` and nothing is created.
   `LimitReached` is never reported, and the platform's sentence is never read or logged.
-- The SDK's virtual server contract has no locations catalog (only `ListImagesAsync` and `ListPlansAsync`), so the
-  region stays the single plugin setting. A rebuild cannot be implemented either: DigitalOcean's rebuild action takes
+- These limits are the platform's, checked against the API reference
+  (https://docs.digitalocean.com/reference/api/reference/droplet-actions/): the `rebuild` action takes only `type` and
+  `image`, with no user data, password or SSH key, and `password_reset` "Resets the root password for a Droplet. A new
+  password will be provided via email", so no caller-chosen password can be set after the create.
+- A create at the account's droplet limit and a create of a size the region has no capacity for are both refused
+  `Other` with nothing created (covered by `Create_QuotaOrCapacityRefusal_IsRefusedWithOtherAndNothingIsCreated`); the
+  reference documents no error id for either.
+- Locations come from `GET /v2/regions` (paged, `slug`, `name`, `available`, `features`, `sizes`). A region is listed
+  once, only when `available` is true, named as DigitalOcean names it (the API gives no country or city), with the
+  orderable sizes from `GET /sizes` whose `regions` name it (the same rule as the plan list and the create). A create
+  uses the location the host chose and falls back to the `region` setting; a `vpcUuid` belongs to one region, so a
+  product with a private network must use a location of that network's region (the platform refuses the create
+  otherwise, `Other`). The token needs `regions:read` for the list. A rebuild cannot be implemented: DigitalOcean's rebuild action takes
   only an image and does not answer a root password, while the SDK's `VirtualServerRootPassword` reads a null password
   as "the requested password was applied".
 - DigitalOcean keeps no name unique, so two creates for the same service and name that run at the same moment can make

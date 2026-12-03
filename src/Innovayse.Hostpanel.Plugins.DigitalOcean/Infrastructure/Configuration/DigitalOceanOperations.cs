@@ -27,6 +27,11 @@ internal static class DigitalOceanOperations
     public const string ListPlans = "list sizes";
 
     /// <summary>
+    /// Reads the regions.
+    /// </summary>
+    public const string ListRegions = "list regions";
+
+    /// <summary>
     /// Reads the distribution images.
     /// </summary>
     public const string ListImages = "list images";

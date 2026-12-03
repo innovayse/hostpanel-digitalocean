@@ -24,6 +24,11 @@ internal static class DigitalOceanPaths
     public const string Sizes = "sizes";
 
     /// <summary>
+    /// The collection of regions.
+    /// </summary>
+    public const string Regions = "regions";
+
+    /// <summary>
     /// The collection of images.
     /// </summary>
     public const string Images = "images";

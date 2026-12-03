@@ -4,15 +4,19 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the plugin follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.4.0] - Unreleased
 
 ### Added
 
-- A test for a create refused because the account reached its droplet limit.
+- A location catalogue (`IVirtualServerLocationPlugin`, capability `virtualServerLocations`) from `GET /v2/regions`: the regions that take new droplets, once each, with the orderable sizes that name them. A create uses the location the host chose and falls back to the `region` setting. This replaces the README note that the region could only be the single plugin setting.
+- Built on Hostpanel SDK 3.19.0, so the version is 1.4.0 and the minimum Hostpanel version is 0.12.0.
+
+- A test for a create refused for quota or capacity (the droplet limit, or a size without capacity in the region).
 
 ### Documentation
 
-- The README records why rebuild, root password reset and a locations catalog are not offered (SDK contract).
+- The README records why rebuild, root password reset and a locations catalog are not offered (SDK contract), with the vendor
+  API reference for the rebuild and password reset limits.
 
 ## [1.3.2] - 2026-11-25
 
